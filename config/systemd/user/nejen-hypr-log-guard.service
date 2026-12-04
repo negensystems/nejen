@@ -1,0 +1,9 @@
+# Trims Hyprland's log before it fills the XDG_RUNTIME_DIR tmpfs. A full
+# runtime dir crashes Hyprland (SIGBUS) and it comes back in safe mode.
+
+[Unit]
+Description=NEJEN Hyprland log size guard
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/nejen/bin/nejen hypr log guard
