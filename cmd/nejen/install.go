@@ -614,6 +614,7 @@ func runInstall(args []string) {
 	if err := exec.Command(filepath.Join(nejenPath, "bin", "nejen"), "battery", "present").Run(); err == nil {
 		exec.Command("systemctl", "--user", "enable", "--now", "nejen-battery-monitor.timer").Run()
 	}
+	exec.Command("systemctl", "--user", "enable", "--now", "nejen-hypr-log-guard.timer").Run()
 
 	installLog("Done. Make sure ~/.local/bin is on PATH, then start a new shell or Hyprland session.")
 }

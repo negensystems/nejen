@@ -1,0 +1,12 @@
+# Fires nejen-hypr-log-guard.service every 5 minutes. Enabled by install.
+
+[Unit]
+Description=Periodic NEJEN Hyprland log size check
+
+[Timer]
+OnStartupSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30sec
+
+[Install]
+WantedBy=timers.target
