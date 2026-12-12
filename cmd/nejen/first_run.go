@@ -10,6 +10,17 @@ func init() {
 	registerCommand("first run", runFirstRun)
 }
 
+func runFirstRunScript(nejenPath, script string) error {
+	scriptPath := filepath.Join(nejenPath, "install", "first-run", script)
+	cmd := exec.Command("bash", scriptPath)
+	// The scripts resolve their own paths from NEJEN_PATH; without
+	// it inherited they guess, and guess the dev-mode tree.
+	cmd.Env = append(os.Environ(), "NEJEN_PATH="+nejenPath)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
 func runFirstRun(args []string) {
 	home, _ := os.UserHomeDir()
 	firstRunMode := filepath.Join(home, ".local", "state", "nejen", "first-run.mode")
@@ -30,20 +41,17 @@ func runFirstRun(args []string) {
 			"boot-theme.sh",
 		}
 
+		failed := false
 		for _, script := range scripts {
-			scriptPath := filepath.Join(nejenPath, "install", "first-run", script)
-			cmd := exec.Command("bash", scriptPath)
-			// The scripts resolve their own paths from NEJEN_PATH; without
-			// it inherited they guess, and guess the dev-mode tree.
-			cmd.Env = append(os.Environ(), "NEJEN_PATH="+nejenPath)
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-			if err := cmd.Run(); err != nil {
-				os.Exit(1)
+			if err := runFirstRunScript(nejenPath, script); err != nil {
+				failed = true
+				break
 			}
 		}
 
-		if err := exec.Command("sudo", "rm", "-f", "/etc/sudoers.d/first-run").Run(); err != nil {
+		// Remove the sudo grant even if a step failed; nothing retries it later.
+		removeErr := exec.Command("sudo", "rm", "-f", "/etc/sudoers.d/first-run").Run()
+		if failed || removeErr != nil {
 			os.Exit(1)
 		}
 
@@ -53,14 +61,7 @@ func runFirstRun(args []string) {
 		}
 
 		for _, script := range postScripts {
-			scriptPath := filepath.Join(nejenPath, "install", "first-run", script)
-			cmd := exec.Command("bash", scriptPath)
-			// The scripts resolve their own paths from NEJEN_PATH; without
-			// it inherited they guess, and guess the dev-mode tree.
-			cmd.Env = append(os.Environ(), "NEJEN_PATH="+nejenPath)
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-			if err := cmd.Run(); err != nil {
+			if err := runFirstRunScript(nejenPath, script); err != nil {
 				os.Exit(1)
 			}
 		}

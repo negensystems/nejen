@@ -12,7 +12,7 @@
 #   { label, run, confirm = true } ask before running
 #   { label, each, run }           open a level built at runtime: run `each`,
 #                                  one item per output line, "{}" in `run` is
-#                                  the line
+#                                  the line, passed as one argument
 #
 # A branch opens one level per screen, named by the breadcrumb prompt
 # ("NEJEN > THEME > WALLPAPER"); Escape steps back up one level.
@@ -25,7 +25,7 @@ items = [
   { label = "Toggles", menu = "toggles" },
   { label = "Displays", menu = "displays" },
   { label = "Connect", menu = "connect" },
-  { label = "Default browser", each = "nejen browser list --names", run = "nejen browser set '{}'" },
+  { label = "Default browser", each = "nejen browser list --names", run = "nejen browser set {}" },
   { label = "Keys", run = "nejen keys" },
   { label = "Update", run = "nejen open tui nejen update" },
   { label = "Doctor", run = "nejen open tui nejen doctor" },
@@ -57,9 +57,7 @@ items = [
 title = "Wallpaper"
 items = [
   { label = "Browse wallpapers (with preview)", run = "nejen theme bg pick" },
-  # {} is substituted verbatim, so the quotes here are what keep multi-word
-  # wallpaper names ("Misty Ridge") from arriving as two arguments.
-  { label = "Choose from list", each = "nejen theme bg list --names", run = "nejen theme bg set '{}'" },
+  { label = "Choose from list", each = "nejen theme bg list --names", run = "nejen theme bg set {}" },
   { label = "Next", run = "nejen theme bg next" },
   { label = "Previous", run = "nejen theme bg prev" },
   { label = "Random", run = "nejen theme bg random" },

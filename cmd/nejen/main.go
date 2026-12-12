@@ -176,6 +176,8 @@ func runDoctor(nejenPath string) {
 		}
 	}
 
+	securityChecks(pass, warn, fail)
+
 	fmt.Printf("\nnejen doctor: %d passed, %d warnings, %d failed\n", passCount, warnCount, failCount)
 	if failCount > 0 {
 		os.Exit(1)

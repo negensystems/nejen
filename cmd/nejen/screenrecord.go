@@ -16,10 +16,18 @@ func init() {
 	registerCommand("screenrecord", runScreenrecord)
 }
 
-const (
-	activeFile      = "/tmp/nejen_screenrecord_filename"
-	recorderPattern = "^gpu-screen-recorder"
-)
+const recorderPattern = "^gpu-screen-recorder"
+
+// activeFile stays out of /tmp, where another account could plant or read it.
+func activeFile() string {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir, _ = os.UserCacheDir()
+		dir = filepath.Join(dir, "nejen")
+		os.MkdirAll(dir, 0o700)
+	}
+	return filepath.Join(dir, "nejen-screenrecord-filename")
+}
 
 func runScreenrecord(args []string) {
 	home, _ := os.UserHomeDir()
@@ -227,7 +235,7 @@ func beginRecording(saveDir string, wantDesktopAudio, wantMicAudio bool, forcedR
 	}
 
 	if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
-		os.WriteFile(activeFile, []byte(target), 0644)
+		os.WriteFile(activeFile(), []byte(target), 0o600)
 		refreshBarIndicator()
 		return true
 	}
@@ -246,7 +254,7 @@ func shaveLeadingFrame(video string) {
 }
 
 func announceSaved() {
-	content, err := os.ReadFile(activeFile)
+	content, err := os.ReadFile(activeFile())
 	if err != nil {
 		return
 	}
@@ -298,5 +306,5 @@ func endRecording() {
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	os.Remove(activeFile)
+	os.Remove(activeFile())
 }

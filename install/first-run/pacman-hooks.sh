@@ -11,17 +11,10 @@ echo "=== Deploying NEJEN Pacman Hooks ==="
 # Ensure hooks directory exists
 sudo mkdir -p "$HOOKS_DIR"
 
-
-
-# Copy all NEJEN hooks and adjust binary paths for dev mode if needed
+# Installed as-is: hooks run as root, so they must never point into this tree.
 for hook in "$REPO_HOOKS_DIR"/*.hook; do
-  hook_name=$(basename "$hook")
-  echo "Installing $hook_name..."
-  sudo cp "$hook" "$HOOKS_DIR/"
-  if [[ ( "$hook_name" == "nejen-walker-restart.hook" || "$hook_name" == "nejen-app-cache.hook" ) && ! -f /usr/bin/nejen ]]; then
-    dev_nejen_path="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/bin/nejen"
-    sudo sed -i "s|/usr/bin/nejen|$dev_nejen_path|g" "$HOOKS_DIR/$hook_name"
-  fi
+  echo "Installing $(basename "$hook")..."
+  sudo install -m644 -o root -g root "$hook" "$HOOKS_DIR/"
 done
 
 # Run them once to ensure current system is branded/ready
