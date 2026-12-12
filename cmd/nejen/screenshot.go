@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -172,9 +173,22 @@ func runScreenshot(args []string) {
 		freezeCmd.Start()
 		time.Sleep(100 * time.Millisecond)
 	}
+	// SIGKILL leaves hyprpicker's buffers in XDG_RUNTIME_DIR until it fills.
 	thawDisplay := func() {
-		if freezeCmd != nil && freezeCmd.Process != nil {
+		if freezeCmd == nil || freezeCmd.Process == nil {
+			return
+		}
+		freezeCmd.Process.Signal(syscall.SIGTERM)
+		done := make(chan struct{})
+		go func() {
+			freezeCmd.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
 			freezeCmd.Process.Kill()
+			<-done
 		}
 	}
 
