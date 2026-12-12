@@ -35,6 +35,9 @@ type HubItem struct {
 	Run     string `toml:"run"`
 	Each    string `toml:"each"`
 	Confirm bool   `toml:"confirm"`
+
+	// args reach Run as $1, never as script text.
+	args []string
 }
 
 func die(msg string) {
@@ -104,6 +107,40 @@ func confirmed(label string) bool {
 	return pick(label+"?", []string{"no", "yes"}) == 1
 }
 
+// eachCommand swaps each "{}" for "$1" in the form its quotes need, so a line
+// from `each` (a file or app name) is never run as shell code.
+func eachCommand(run string) string {
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(run); i++ {
+		c := run[i]
+		if strings.HasPrefix(run[i:], "{}") {
+			switch quote {
+			case '\'':
+				b.WriteString(`'"$1"'`)
+			case '"':
+				b.WriteString(`${1}`)
+			default:
+				b.WriteString(`"$1"`)
+			}
+			i++
+			continue
+		}
+		switch {
+		case c == '\\' && quote != '\'' && i+1 < len(run):
+			b.WriteByte(c)
+			i++
+			c = run[i]
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+		case c == quote:
+			quote = 0
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 func expand(item HubItem) []HubItem {
 	out, _ := exec.Command("bash", "-c", item.Each).Output()
 	var expanded []HubItem
@@ -112,15 +149,20 @@ func expand(item HubItem) []HubItem {
 		if line != "" {
 			expanded = append(expanded, HubItem{
 				Label: line,
-				Run:   strings.ReplaceAll(item.Run, "{}", line),
+				Run:   eachCommand(item.Run),
+				args:  []string{line},
 			})
 		}
 	}
 	return expanded
 }
 
-func runDetached(command string) {
-	cmd := exec.Command("bash", "-c", command)
+func hubCommand(command string, args ...string) *exec.Cmd {
+	return exec.Command("bash", append([]string{"-c", command, "nejen-hub"}, args...)...)
+}
+
+func runDetached(command string, args ...string) {
+	cmd := hubCommand(command, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdout = nil
 	cmd.Stderr = nil
@@ -227,7 +269,7 @@ func show(menus map[string]HubMenu, name string) {
 			continue
 		}
 
-		runDetached(item.Run)
+		runDetached(item.Run, item.args...)
 		return
 	}
 }

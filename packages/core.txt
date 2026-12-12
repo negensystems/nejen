@@ -30,6 +30,8 @@ bluez
 bluez-obex
 bluez-utils
 networkmanager
+# Firewall
+ufw
 # Audio (pipewire stack; wiremix is the `nejen open audio` TUI)
 gst-plugin-pipewire
 pipewire

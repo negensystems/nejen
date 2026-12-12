@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -89,4 +90,50 @@ func TestLevelLabelsIndexAlignment(t *testing.T) {
 func contains(haystack, needle string) bool {
 	return len(haystack) >= len(needle) &&
 		haystack[len(haystack)-len(needle):] == needle
+}
+
+func TestEachLinesReachRunAsData(t *testing.T) {
+	hostile := []string{
+		`Misty Ridge`,
+		`x'; echo injected; '`,
+		`a"b $(echo injected) ` + "`echo injected`",
+		`--flag; echo injected`,
+	}
+	for tmpl, wrap := range map[string][2]string{
+		`printf '%s|' {}`:                    {"", "|"},
+		`printf '%s|' '{}'`:                  {"", "|"},
+		`printf '%s|' "{}"`:                  {"", "|"},
+		`printf '%s|' 'Picked {} now'`:       {"Picked ", " now|"},
+		`printf '%s|' "Picked {} now"`:       {"Picked ", " now|"},
+		`printf '%s|' "{}0"`:                 {"", "0|"},
+		`printf '%s|' pre\'{}`:               {"pre'", "|"},
+		`printf '%s|' "say \"{}\""`:          {`say "`, `"|`},
+		`printf '%s|' {} && printf '%s|' {}`: {"", "|"},
+	} {
+		for _, line := range hostile {
+			want := wrap[0] + line + wrap[1]
+			if strings.Count(tmpl, "{}") == 2 {
+				want += want
+			}
+			out, err := hubCommand(eachCommand(tmpl), line).Output()
+			if err != nil {
+				t.Fatalf("%s with %q: %v", tmpl, line, err)
+			}
+			if string(out) != want {
+				t.Errorf("%s with %q printed %q, want %q", tmpl, line, out, want)
+			}
+		}
+	}
+}
+
+func TestExpandKeepsLinesOutOfTheScript(t *testing.T) {
+	items := expand(HubItem{Each: `printf '%s\n' "Misty Ridge" "it's"`, Run: "nejen theme bg set {}"})
+	if len(items) != 2 {
+		t.Fatalf("expand() returned %d items, want 2", len(items))
+	}
+	for i, want := range []string{"Misty Ridge", "it's"} {
+		if items[i].Label != want || items[i].Run != `nejen theme bg set "$1"` || !reflect.DeepEqual(items[i].args, []string{want}) {
+			t.Errorf("item %d = %+v, want label and arg %q with the line kept out of Run", i, items[i], want)
+		}
+	}
 }

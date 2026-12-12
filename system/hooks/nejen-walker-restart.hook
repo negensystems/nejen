@@ -5,7 +5,8 @@ Target = walker
 Target = walker-debug
 Target = elephant*
 
+# Root runs this, so it calls only root-owned programs.
 [Action]
 Description = Restarting Walker and Elephant services after system update
 When = PostTransaction
-Exec = /usr/bin/nejen walker restart
+Exec = /usr/bin/bash -c 'for dir in /run/user/[0-9]*; do [ -S "$dir/bus" ] || continue; for unit in elephant.service app-walker@autostart.service; do /usr/bin/systemd-run --quiet --collect --uid="${dir##*/}" --setenv=XDG_RUNTIME_DIR="$dir" /usr/bin/systemctl --user try-restart "$unit"; done; done; exit 0'
