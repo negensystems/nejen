@@ -16,8 +16,7 @@
     "modules-left": [
       "custom/nejen",
       "hyprland/workspaces",
-      "custom/weather",
-      "custom/timer"
+      "custom/weather"
     ],
     // The indicator modules print empty text when their state is off,
     // which collapses them, so they only take up room while recording /
@@ -76,17 +75,6 @@
       "tooltip-format": "A NEJEN update is available\n\nClick to run nejen update",
       "signal": 7,
       "interval": 3600
-    },
-    "custom/timer": {
-      "exec": "waybar-timer update",
-      "return-type": "json",
-      "interval": 1,
-      "format": "<span font='Negen Icons'>􀁣</span> {}",
-      "tooltip": true,
-      "on-click": "waybar-timer toggle",
-      "on-click-right": "waybar-timer stop",
-      "on-scroll-up": "waybar-timer increase 60",
-      "on-scroll-down": "waybar-timer decrease 60"
     },
     "custom/weather": {
       "exec": "waybar-weather",
@@ -262,22 +250,8 @@
     "modules-left": [],
     "modules-center": [],
     "modules-right": [
-      "custom/tradingview",
-      "custom/vpn",
       "network"
     ],
-    "custom/tradingview": {
-      "exec": "waybar-tradingview -pango=false",
-      "interval": 60,
-      "return-type": "json",
-      "format": "{}"
-    },
-    "custom/vpn": {
-      "exec": "waybar-nordvpn-go",
-      "interval": 10,
-      "return-type": "json",
-      "format": "{}"
-    },
     "network": {
       "format-icons": [
         "􀁮",
