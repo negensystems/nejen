@@ -27,8 +27,6 @@ type browserApp struct {
 	isDefault  bool
 }
 
-// discoverBrowsers scans application directories for desktop entries
-// declaring the WebBrowser category or handling http/https schemes.
 func discoverBrowsers() []*browserApp {
 	home, _ := os.UserHomeDir()
 	dirs := []string{
@@ -168,14 +166,16 @@ func browserBinary(tokens []string) string {
 				return trimmed
 			}
 		}
+		if _, err := exec.LookPath(base); err != nil && filepath.IsAbs(tok) {
+			return tok
+		}
 		return base
 	}
 	return ""
 }
 
-// saveBrowserEnv records the browser binary that config/uwsm/default exports
-// as $BROWSER. It goes in state because ~/.config/uwsm links to the shipped
-// tree: a git checkout in dev mode, root-owned under /usr/share otherwise.
+// saveBrowserEnv keeps $BROWSER in state: ~/.config/uwsm links to the shipped tree,
+// which is a checkout or owned by root.
 func saveBrowserEnv(b *browserApp) error {
 	bin := browserBinary(b.execTokens)
 	if bin == "" {
@@ -190,7 +190,36 @@ func saveBrowserEnv(b *browserApp) error {
 	return os.WriteFile(filepath.Join(dir, "browser"), []byte(bin+"\n"), 0644)
 }
 
-func setBrowser(b *browserApp) {
+// preferredBrowser is what NEJEN opens while no default is set.
+func preferredBrowser(browsers []*browserApp) *browserApp {
+	for _, name := range []string{"zen", "firefox"} {
+		if b := matchBrowser(browsers, name); b != nil {
+			return b
+		}
+	}
+	if len(browsers) > 0 {
+		return browsers[0]
+	}
+	return nil
+}
+
+// adoptPreferredBrowser makes it the default for other apps too, unless one is set.
+func adoptPreferredBrowser() {
+	configHome := os.Getenv("XDG_CONFIG_HOME")
+	if configHome == "" {
+		home, _ := os.UserHomeDir()
+		configHome = filepath.Join(home, ".config")
+	}
+	chosen, _ := os.ReadFile(filepath.Join(configHome, "mimeapps.list"))
+	if strings.Contains(string(chosen), "x-scheme-handler/http") {
+		return
+	}
+	if b := preferredBrowser(discoverBrowsers()); b != nil {
+		applyBrowser(b)
+	}
+}
+
+func applyBrowser(b *browserApp) {
 	exec.Command("xdg-settings", "set", "default-web-browser", b.id).Run()
 
 	mimes := []string{
@@ -206,7 +235,10 @@ func setBrowser(b *browserApp) {
 	if err := saveBrowserEnv(b); err != nil {
 		fmt.Fprintf(os.Stderr, "nejen browser set: $BROWSER not saved: %v\n", err)
 	}
+}
 
+func setBrowser(b *browserApp) {
+	applyBrowser(b)
 	exec.Command("notify-send", fmt.Sprintf("Default browser: %s", b.name)).Run()
 	fmt.Printf("Default browser set to %s (%s)\n", b.name, b.id)
 }

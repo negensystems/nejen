@@ -58,3 +58,38 @@ func TestSaveBrowserEnv(t *testing.T) {
 		t.Errorf("state file = %q, want %q", got, "firefox\n")
 	}
 }
+
+func TestPreferredBrowser(t *testing.T) {
+	zen := &browserApp{id: "zen.desktop", name: "Zen Browser"}
+	firefox := &browserApp{id: "firefox.desktop", name: "Firefox"}
+	other := &browserApp{id: "org.example.Other.desktop", name: "Other"}
+	for _, tc := range []struct {
+		installed []*browserApp
+		want      *browserApp
+	}{
+		{[]*browserApp{firefox, other, zen}, zen},
+		{[]*browserApp{other, firefox}, firefox},
+		{[]*browserApp{other}, other},
+		{nil, nil},
+	} {
+		if got := preferredBrowser(tc.installed); got != tc.want {
+			t.Errorf("preferredBrowser(%v) = %v, want %v", tc.installed, got, tc.want)
+		}
+	}
+}
+
+func TestBrowserBinary(t *testing.T) {
+	cases := []struct {
+		tokens []string
+		want   string
+	}{
+		{[]string{"/usr/bin/sh", "%u"}, "sh"},
+		{[]string{"env", "MOZ_X=1", "sh"}, "sh"},
+		{[]string{"/opt/some-browser/no-such-program-bin", "%u"}, "/opt/some-browser/no-such-program-bin"},
+	}
+	for _, c := range cases {
+		if got := browserBinary(c.tokens); got != c.want {
+			t.Errorf("browserBinary(%q) = %q, want %q", c.tokens, got, c.want)
+		}
+	}
+}

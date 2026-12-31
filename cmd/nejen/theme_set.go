@@ -54,9 +54,7 @@ func runThemeSet(args []string) {
 
 	os.WriteFile(filepath.Join(nejenStateDir, "theme.name"), []byte(name+"\n"), 0644)
 
-	// Adopt the theme's default wallpaper, but never over one the user
-	// chose from their own folder: personal wallpapers are theme-independent
-	// and switching themes should not throw the collection away.
+	// Never over a wallpaper from the user's own folder.
 	if !bgIsUserOwned(currentBg()) {
 		var data map[string]interface{}
 		if _, err := toml.DecodeFile(filepath.Join(themeDir, "theme.toml"), &data); err == nil {
@@ -95,6 +93,10 @@ func runThemeSet(args []string) {
 		exec.Command("pkill", "-SIGUSR2", "-x", "btop").Run()
 	}
 
+	if err := exec.Command("pgrep", "-x", "reloj").Run(); err == nil {
+		exec.Command("pkill", "-SIGUSR1", "-x", "reloj").Run()
+	}
+
 	if _, err := exec.LookPath("systemctl"); err == nil {
 		exec.Command("systemctl", "--user", "try-restart", "swayosd.service").Run()
 	}
@@ -103,13 +105,27 @@ func runThemeSet(args []string) {
 		reloadSwaybg()
 	}
 
-	if _, err := exec.LookPath("gsettings"); err == nil {
-		iconsFile := filepath.Join(nejenStateDir, "theme", "icons.theme")
-		if b, err := os.ReadFile(iconsFile); err == nil {
-			themeName := strings.TrimSpace(string(b))
-			exec.Command("gsettings", "set", "org.gnome.desktop.interface", "icon-theme", themeName).Run()
-		}
-	}
+	applyIconTheme()
 
 	fmt.Printf("Theme set to '%s'\n", name)
+}
+
+// applyIconTheme falls back to Adwaita: GTK shows broken icons for a missing theme.
+func applyIconTheme() {
+	b, err := os.ReadFile(filepath.Join(nejenState(), "theme", "icons.theme"))
+	if err != nil {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	dirs := []string{filepath.Join(home, ".local", "share", "icons"), filepath.Join(home, ".icons"), "/usr/share/icons"}
+	exec.Command("gsettings", "set", "org.gnome.desktop.interface", "icon-theme", iconTheme(strings.TrimSpace(string(b)), dirs)).Run()
+}
+
+func iconTheme(wanted string, dirs []string) string {
+	for _, dir := range dirs {
+		if _, err := os.Stat(filepath.Join(dir, wanted, "index.theme")); wanted != "" && err == nil {
+			return wanted
+		}
+	}
+	return "Adwaita"
 }

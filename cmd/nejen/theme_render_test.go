@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func themeData() map[string]interface{} {
 	return map[string]interface{}{
@@ -23,7 +27,6 @@ func TestResolveValues(t *testing.T) {
 		{"font.size", "11"},
 		{"font.name", "CaskaydiaMono"},
 		{"opacity.bar", "0.65"},
-		// A transform consumes the trailing segment.
 		{"colors.bg.nohash", "0a0a12"},
 	}
 	for _, c := range cases {
@@ -44,10 +47,8 @@ func TestResolveErrors(t *testing.T) {
 		{"missing key", "colors.nope"},
 		{"missing root", "nope.bg"},
 		{"table not value", "colors.nested"},
-		// nohash on a table must fail rather than stringify the map.
 		{"transform on table", "colors.nohash"},
 		{"two unknown segments", "colors.a.b"},
-		// nohash requires a #rrggbb value.
 		{"nohash on non-color", "colors.notacol.nohash"},
 	}
 	for _, c := range cases {
@@ -76,8 +77,6 @@ func TestRequireHex(t *testing.T) {
 			t.Errorf("requireHex(%q) unexpected error: %v", ok, err)
 		}
 	}
-	// Short form, missing hash, alpha channel and non-hex must all be rejected:
-	// they would reach the rendered config and break the consuming program.
 	for _, bad := range []string{"#fff", "0a0a12", "#0a0a12ff", "#gggggg", "", "red"} {
 		if _, err := requireHex(bad, "x"); err == nil {
 			t.Errorf("requireHex(%q) should have failed", bad)
@@ -86,8 +85,7 @@ func TestRequireHex(t *testing.T) {
 }
 
 func TestPlaceholderRegex(t *testing.T) {
-	// A single segment is deliberately not a placeholder, so templates can
-	// carry ${VAR} for other tools untouched.
+	// Left alone, so that templates can carry ${VAR} for other tools.
 	for _, s := range []string{"${bg}", "${PATH}", "$bg", "${}"} {
 		if placeholderRegex.MatchString(s) {
 			t.Errorf("%q should not be treated as a placeholder", s)
@@ -97,5 +95,21 @@ func TestPlaceholderRegex(t *testing.T) {
 		if !placeholderRegex.MatchString(s) {
 			t.Errorf("%q should be a placeholder", s)
 		}
+	}
+}
+
+func TestIconThemeFallsBackWhenNotInstalled(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "Yaru-blue"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := iconTheme("Yaru-blue", []string{dir}); got != "Adwaita" {
+		t.Errorf("a directory without index.theme is no icon theme, got %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Yaru-blue", "index.theme"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := iconTheme("Yaru-blue", []string{dir}); got != "Yaru-blue" {
+		t.Errorf("iconTheme = %q, want the installed theme", got)
 	}
 }
