@@ -1,13 +1,8 @@
 [
   {
     "reload_style_on_change": true,
-    // Icons are drawn from NEJEN's own font, Negen Icons
-    // (config/fonts/NegenIcons.ttf; the README beside it lists every codepoint
-    // used here). They are written as the characters themselves, from
-    // U+100000 up, so an editor with the font installed shows the icon.
-    // Each icon is wrapped in <span font='Negen Icons'> so the text around it
-    // keeps the bar's typeface. Brand logos (Arch, Spotify, Firefox, Chromium)
-    // stay as Nerd Font glyphs: a brand is drawn its owner's way.
+    // Icons are characters of the NEGEN Icons font, listed in config/fonts/README.md.
+    // Brand logos stay Nerd Font glyphs.
     "name": "top-bar",
     "layer": "top",
     "position": "top",
@@ -16,11 +11,10 @@
     "modules-left": [
       "custom/nejen",
       "hyprland/workspaces",
-      "custom/weather"
+      "custom/weather",
+      "custom/timer"
     ],
-    // The indicator modules print empty text when their state is off,
-    // which collapses them, so they only take up room while recording /
-    // caffeinated / silenced / mid-wipe.
+    // The indicators print empty text while they are off, which hides them.
     "modules-center": [
       "clock#date",
       "clock#time",
@@ -63,7 +57,7 @@
       }
     },
     "custom/nejen": {
-      "format": "󰣇 [ NEJEN 1.0.0 ]",
+      "format": "󰣇 [ NEJEN 1.1.0 ]",
       "on-click": "nejen hub",
       "on-click-right": "xdg-terminal-exec",
       "tooltip-format": "NEJEN Hub\n\nSuper + N"
@@ -77,24 +71,40 @@
       "interval": 3600
     },
     "custom/weather": {
-      "exec": "waybar-weather",
+      "exec": "nejen weather",
       "interval": 900,
       "return-type": "json",
       "format": "{}",
       "tooltip": true
+    },
+    // Reloj keeps this running and prints a line on every change.
+    "custom/timer": {
+      "exec": "reloj status --follow",
+      "return-type": "json",
+      "format": "{icon} {text}",
+      "format-icons": {
+        "timer": "<span font='Negen Icons'>􀁣</span>",
+        "stopwatch": "<span font='Negen Icons'>􀀤</span>"
+      },
+      "tooltip": true,
+      "on-click": "reloj panel",
+      "on-click-middle": "reloj timer",
+      "on-click-right": "reloj timer reset",
+      "on-scroll-up": "reloj timer +1m",
+      "on-scroll-down": "reloj timer -1m"
     },
     "cpu": {
       "interval": 5,
       "format": "[ SYS.CPU: {usage}% ]",
       "on-click": "nejen open tui --focus btop"
     },
-    // Interval of 60 ensures date updates correctly for non-hourly timezones.
+    // 60 s, so that the date changes on time in every timezone.
     "clock#date": {
       "format": "[ {:%a, %b %d} ]",
       "tooltip-format": "<big>{0:%Y %B}</big>\n{0:%A, %d %B %Y}",
       "interval": 60
     },
-    // Locale is omitted to avoid crashes on systems missing en_US.UTF-8.
+    // No locale: waybar crashes where en_US.UTF-8 is missing.
     "clock#time": {
       "format": "[ {:%H:%M:%S} ]",
       "tooltip-format": "Local Time",

@@ -1,6 +1,4 @@
-/* Base bar styling. The bar itself paints nothing; each module carries its
- * own panel (see the module chrome rule below), so the gaps between modules
- * show the desktop straight through. */
+/* The bar itself paints nothing, so the desktop shows between the modules. */
 window#waybar {
   background: transparent;
   color: @nejen_amber;
@@ -21,12 +19,12 @@ window#waybar {
   margin-right: 8px;
 }
 
-/* Module chrome. Every module that renders gets the panel; modules that print
- * empty text (the indicators, the update flag) stay hidden and take no room. */
+/* Modules that print empty text stay hidden and take no room. */
 #custom-nejen,
 #workspaces,
 #custom-countdown,
 #custom-weather,
+#custom-timer,
 #clock,
 #custom-update,
 #custom-screenrecording-indicator,
@@ -51,7 +49,6 @@ window#waybar {
     inset 0 0 6px rgba(74, 79, 138, 0.05);
 }
 
-/* Workspaces as target select channels */
 #workspaces button {
   all: initial;
   padding: 0 8px;
@@ -173,6 +170,27 @@ window#waybar {
   color: @nejen_amber;
 }
 
+#custom-timer {
+  color: @nejen_amber;
+}
+
+#custom-timer.idle,
+#custom-timer.paused {
+  color: @nejen_muted;
+}
+
+#custom-timer.running {
+  color: @nejen_green;
+  text-shadow: 0 0 5px @nejen_green;
+}
+
+#custom-timer.done {
+  color: @nejen_red;
+  border-color: @nejen_red;
+  text-shadow: 0 0 5px @nejen_red;
+  animation: blinker 1.5s linear infinite;
+}
+
 #custom-countdown.urgent {
   color: @nejen_red;
   border-color: @nejen_red;
@@ -185,8 +203,6 @@ window#waybar {
   text-shadow: 0 0 5px @nejen_green;
 }
 
-/* Indicators. Each is invisible until its state is on, so these rules
- * only ever apply to a module that is actually saying something. */
 #custom-screenrecording-indicator.active {
   color: @nejen_red;
   text-shadow: 0 0 6px @nejen_red;
@@ -204,10 +220,8 @@ window#waybar {
   margin-left: 6px;
 }
 
-/* Tooltips. GTK3 gives this widget the CSS *node name* `tooltip`, so the
- * id form (#tooltip) silently matches nothing, which is why every tooltip
- * used to render in stock Adwaita. The label needs its own rule as well:
- * color and font do not inherit down to it from the tooltip window. */
+/* GTK3 names this node `tooltip`, so #tooltip matches nothing. The label does not
+ * inherit its color and font. */
 tooltip {
   background: rgba(10, 10, 18, 0.96);
   border: 1px solid @nejen_border;
