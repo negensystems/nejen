@@ -1,0 +1,35 @@
+#!/bin/bash
+# tty1 of the live medium: the desktop, or a menu when there is none.
+
+export NEJEN_PATH="$HOME/.local/share/nejen"
+export PATH="$NEJEN_PATH/bin:$PATH"
+export GUM_CHOOSE_CURSOR_FOREGROUND=2 GUM_CHOOSE_HEADER_FOREGROUND=2
+title="NEJEN"
+
+desktop() {
+  local started=$SECONDS
+  systemctl --user reset-failed
+  uwsm start hyprland-uwsm.desktop &>"$HOME/desktop.log"
+  title="NEJEN"
+  if ((SECONDS - started < 20)); then
+    title="The desktop could not start on this computer's graphics.
+You can still install NEJEN from here."
+  fi
+}
+
+# Set by the text installer entry in the boot menu.
+grep -qw nejen.text /proc/cmdline || desktop
+
+# The kernel's messages would land in the middle of the installer's questions.
+sudo dmesg --console-off
+
+while true; do
+  clear
+  case "$(gum choose --header "$title" "Install NEJEN on this computer" "Start the desktop" "Open a shell" "Restart" "Power off")" in
+  Install*) nejen-live-install ;;
+  Start*) desktop ;;
+  Open*) bash ;;
+  Restart) systemctl reboot; exit ;;
+  Power*) systemctl poweroff; exit ;;
+  esac
+done

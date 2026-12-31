@@ -1,17 +1,5 @@
-# NEJEN core package manifest: the distribution.
-#
-# This is what NEJEN *is*: boot/base system + the complete Hyprland desktop
-# shell + the tooling the `nejen` command needs, alongside a minimum essential
-# set of tools (a browser and file managers) for immediate usability.
-#
-# Consumed by:
-#   install.sh                   (installs the core desktop environment)
-#   the archiso ISO build        (kept outside this repo; the live ISO ships
-#                                 EXACTLY this plus the releng live-boot
-#                                 infrastructure)
-#
-# Every entry below is either core desktop-shell function or was verified as
-# referenced by shipped configs and scripts (grep before removing).
+# What NEJEN installs. install.sh and archiso/build.sh both read this file; the ISO
+# adds archiso/packages.live.
 
 ## Official repos (core/extra/multilib)
 # Boot / base system
@@ -23,16 +11,17 @@ efibootmgr
 intel-ucode
 linux
 linux-firmware
-# Boot splash (nejen theme in config/plymouth/, applied by first-run boot-theme.sh)
+# Boot splash
 plymouth
 # Networking / radios
 bluez
 bluez-obex
 bluez-utils
 networkmanager
+wireless-regdb
 # Firewall
 ufw
-# Audio (pipewire stack; wiremix is the `nejen open audio` TUI)
+# Audio
 gst-plugin-pipewire
 pipewire
 pipewire-alsa
@@ -41,8 +30,7 @@ pipewire-pulse
 sof-firmware
 wireplumber
 wiremix
-# Login: greetd + tuigreet on the installed system (live ISO uses TTY
-# autologin instead; see archiso/airootfs/root/customize_airootfs.sh)
+# Login screen
 greetd
 greetd-tuigreet
 # Hyprland shell
@@ -61,31 +49,33 @@ uwsm
 waybar
 xdg-desktop-portal-gtk
 xdg-desktop-portal-hyprland
-# Screenshots / recording (nejen screenshot, nejen screenrecord)
+# Screenshots and recording
 ffmpeg
 gpu-screen-recorder
 grim
+mpv
 satty
 slurp
 v4l-utils
-# Clipboard
+# Clipboard, and typing for dictation
 wl-clip-persist
 wl-clipboard
-# Terminal (default terminal)
+wtype
+# Terminal, and what opens it
 alacritty
-# Desktop plumbing referenced by shipped configs
+xdg-terminal-exec
+# Desktop plumbing
 brightnessctl
 fprintd
 libnotify
 pamixer
 playerctl
 polkit-gnome
-# Battery detail behind `nejen battery capacity / remaining / remaining time`
+# Battery details
 upower
-# Text entry for `nejen countdown` -- walker's dmenu can only select, so
-# without zenity there is no way to add or edit an event from the bar.
+# Text entry for `nejen countdown`: walker can only select
 zenity
-# TUI / CLI tools required by the shipped bash/waybar configs
+# Terminal tools
 bat
 bc
 btop
@@ -97,18 +87,15 @@ gum
 starship
 tmux
 zoxide
-# Editor: shipped default ($EDITOR in config/uwsm/default, config/nvim)
+# Editor
 neovim
-# Fonts referenced by the shipped configs + fallback
+# Fonts
 noto-fonts
 noto-fonts-emoji
 ttf-cascadia-mono-nerd
-# Shell completion (nejen ships bash completion)
+# Shell completion
 bash-completion
-# NEJEN's own toolchain: install.sh compiles the dispatcher with go and
-# `nejen update` rebuilds it after every pull, so go is a permanent
-# requirement of a git-clone install, not just a one-off build dependency.
-# rsync mirrors a clone that lives somewhere other than ~/.local/share/nejen.
+# `nejen update` rebuilds the command with go. rsync copies a clone into place.
 go
 rsync
 
@@ -117,34 +104,38 @@ firefox
 nautilus
 yazi
 
+## NEGEN SYSTEMS (built from github.com/negensystems/<name>)
+# The bar's timer and Super+Ctrl+T
+reloj
+
 ## AUR (install via paru)
-# AUR helper itself: the one package no AUR helper can install for you.
-# install.sh bootstraps it by hand (git clone + makepkg) when neither paru
-# nor yay is on PATH, so the AUR entries below -- walker and elephant among
-# them, the launcher and the hub -- go in on a bare system. On the install
-# path paru is therefore already present by the time this line is read; it
-# is still what puts paru on the ISO.
-paru
-onlyoffice-bin
-# Launcher: walker + elephant backend + providers. `elephant` is required by walker at runtime.
-elephant
-elephant-calc
-elephant-clipboard
-elephant-files
-elephant-menus
-elephant-runner
-elephant-symbols
-elephant-websearch
-walker
-# XDPH screencast picker referenced by config/hypr/xdph.conf (the non-git
-# AUR package was removed upstream; -git provides the same binary)
-hyprland-preview-share-picker-git
-# Terminal indirection used by bindings, menus and TUI launchers
-xdg-terminal-exec
-# NOTE: `nejen brightness display apple` requires asdcontrol, which is no
-# longer on the AUR (checked 2026-07) - Apple Studio/XDR Display owners must
-# install it manually from upstream. Not listed here for that reason.
-# Dictation (nejen voxtype * subcommands + SUPER CTRL X binding)
-voxtype
-# TUI-based bluetooth manager (dropped from official repos)
+# Installed last, so a failed build costs one app, not the install. A name ending in
+# -bin or -git also counts as installed without the suffix.
+
+# AUR helper, bootstrapped by hand when neither paru nor yay is there
+paru-bin
+# Launcher. Prebuilt, because the providers must come from the same Go as elephant.
+elephant-bin
+elephant-calc-bin
+elephant-clipboard-bin
+elephant-desktopapplications-bin
+elephant-files-bin
+elephant-menus-bin
+elephant-providerlist-bin
+elephant-runner-bin
+elephant-symbols-bin
+elephant-websearch-bin
+walker-bin
+# Default browser, with firefox as the fallback
+zen-browser-bin
+# Bluetooth manager
 bluetuith
+# Dictation
+voxtype-bin
+# Office suite
+onlyoffice-bin
+# Screen share picker. Compiled from source, so it comes last.
+hyprland-preview-share-picker-git
+
+# Not listed: yaru-icon-theme needs GNOME Shell to build, so only the ISO ships it.
+# asdcontrol, for `nejen brightness display apple`, is no longer on the AUR.

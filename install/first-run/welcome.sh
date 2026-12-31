@@ -1,2 +1,1 @@
-# First-login greeting: teach the three keys that unlock everything else.
-notify-send "􀁸  Welcome to NEJEN" "Super + N opens the hub.\nSuper + / lists every keybinding.\nSuper + Space launches apps." -u critical
+notify-send "Welcome to NEJEN" "Super+Space: apps, Super+N: the hub\nSuper+/: every keybinding" -u critical -t 30000

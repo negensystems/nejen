@@ -3,10 +3,14 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 )
 
 func init() {
@@ -62,9 +66,12 @@ func runUpdate(args []string) {
 		}
 	}
 
+	stopSudo, err := keepSudoAlive()
+	handleErrorUpdate(err)
+	defer stopSudo()
+
 	fmt.Printf("\033[32m\nUpdate nejen\033[0m\n")
-	// Only a dev-mode install has a checkout to pull. A packaged install gets
-	// NEJEN_PATH from pacman, and the upgrade below is what updates it.
+	// A packaged install has no checkout: the system upgrade below updates it.
 	if _, err := os.Stat(filepath.Join(nejenPath, ".git")); err == nil {
 		cmdPull := exec.Command("git", "-C", nejenPath, "pull", "--autostash")
 		cmdPull.Stdout = os.Stdout
@@ -74,35 +81,40 @@ func runUpdate(args []string) {
 		fmt.Println("Packaged install - nejen itself is upgraded by the system update below.")
 	}
 
-	// A conflicted pull (merge or autostash pop) exits non-zero and is already
-	// caught above. This used to be followed by `git diff --check` guarding a
-	// `git reset --merge`, but that command reports whitespace errors as well
-	// as conflict markers, so any local edit carrying trailing whitespace, on
-	// an otherwise clean update, printed diff noise and ran the reset.
-
 	fmt.Printf("\033[32m\nUpdate system packages\033[0m\n")
 	cmdPacman := exec.Command("sudo", "pacman", "-Syu", "--noconfirm")
 	cmdPacman.Stdout = os.Stdout
 	cmdPacman.Stderr = os.Stderr
 	handleErrorUpdate(cmdPacman.Run())
 
+	negen := installedNegen(nejenPath)
+	// Reported at the end: the pulled configs need the binary rebuilt first.
+	var aurErr error
 	if helper := aurHelper(); helper != "" {
 		cmdQem := exec.Command("pacman", "-Qem")
 		if err := cmdQem.Run(); err == nil {
 			fmt.Printf("\033[32m\nUpdate AUR packages\033[0m\n")
-			cmdAur := exec.Command(helper, "-Sua", "--noconfirm", "--cleanafter")
+			limitBuildJobs()
+			args := []string{"-Sua", "--noconfirm", "--cleanafter"}
+			if len(negen) > 0 {
+				// A package of the same name on the AUR is not ours.
+				args = append(args, "--ignore", strings.Join(negen, ","))
+			}
+			cmdAur := exec.Command(helper, args...)
 			cmdAur.Stdout = os.Stdout
 			cmdAur.Stderr = os.Stderr
-			handleErrorUpdate(cmdAur.Run())
+			aurErr = cmdAur.Run()
 		}
 	}
 
-	// A dev-mode install (the repo itself, installed by install.sh) runs the
-	// dispatcher straight out of bin/, so the pull above changed its source
-	// but not the binary. Rebuild before invoking it below, or every
-	// re-render, and every bar module, keeps running the pre-update code
-	// until someone rebuilds by hand. Packaged installs have no go.mod under
-	// NEJEN_PATH and get their binary from pacman, so they skip this.
+	for _, pkg := range negen {
+		if negenOutdated(pkg) {
+			fmt.Printf("\033[32m\nUpdate %s\033[0m\n", pkg)
+			buildNegen(pkg)
+		}
+	}
+
+	// The pull changed the source, not the binary. A packaged install has no go.mod.
 	if _, err := os.Stat(filepath.Join(nejenPath, "go.mod")); err == nil {
 		if _, err := exec.LookPath("go"); err == nil {
 			fmt.Printf("\033[32m\nRebuild nejen\033[0m\n")
@@ -128,16 +140,13 @@ func runUpdate(args []string) {
 	}
 
 	fmt.Printf("\033[32m\nRe-render keymap and theme\033[0m\n")
-	// nejenSelf: a packaged install has no bin/ under NEJEN_PATH.
 	nejenBin := nejenSelf()
 	cmdKeymap := exec.Command(nejenBin, "keymap", "render")
 	cmdKeymap.Stdout = os.Stdout
 	cmdKeymap.Stderr = os.Stderr
 	handleErrorUpdate(cmdKeymap.Run())
 
-	// The theme *id* comes from state, not from `nejen theme current` --
-	// that one prints the human-facing display name ("Nejen"), which is
-	// not a directory under themes/.
+	// The id from state: `nejen theme current` prints the display name.
 	stateHome := os.Getenv("XDG_STATE_HOME")
 	if stateHome == "" {
 		home, _ := os.UserHomeDir()
@@ -152,4 +161,55 @@ func runUpdate(args []string) {
 			cmdThemeRender.Run()
 		}
 	}
+
+	if missing, err := missingPackages(nejenPath); err == nil && len(missing) > 0 {
+		fmt.Printf("\nNEJEN uses packages that are not installed here: %s\nTo install them, run: nejen install deps\n", strings.Join(missing, " "))
+	}
+	handleErrorUpdate(aurErr)
+}
+
+func installedNegen(nejenPath string) []string {
+	b, _ := os.ReadFile(resolveManifest("core", "", nejenPath))
+	_, _, negen := parseManifest(string(b))
+	missing := notInstalled(negen)
+	return slices.DeleteFunc(negen, func(pkg string) bool { return slices.Contains(missing, pkg) })
+}
+
+func negenOutdated(pkg string) bool {
+	installed, err := exec.Command("pacman", "-Q", pkg).Output()
+	_, have, _ := strings.Cut(strings.TrimSpace(string(installed)), " ")
+	if err != nil || have == "" {
+		return false
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get("https://raw.githubusercontent.com/negensystems/" + pkg + "/HEAD/packaging/.SRCINFO")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	latest := srcinfoVersion(string(b))
+	if err != nil || resp.StatusCode != http.StatusOK || latest == "" {
+		return false
+	}
+	out, _ := exec.Command("vercmp", latest, have).Output()
+	return strings.TrimSpace(string(out)) == "1"
+}
+
+// srcinfoVersion is the full version of a .SRCINFO, as `pacman -Q` prints it.
+func srcinfoVersion(srcinfo string) string {
+	field := map[string]string{}
+	for _, line := range strings.Split(srcinfo, "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			field[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		}
+	}
+	if field["pkgver"] == "" || field["pkgrel"] == "" {
+		return ""
+	}
+	version := field["pkgver"] + "-" + field["pkgrel"]
+	if field["epoch"] != "" {
+		version = field["epoch"] + ":" + version
+	}
+	return version
 }

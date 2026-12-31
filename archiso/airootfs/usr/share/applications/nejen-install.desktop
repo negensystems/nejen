@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install NEJEN
+Comment=Put NEJEN on this computer's disk
+Exec=xdg-terminal-exec --app-id=org.nejen.install nejen-live-install
+Icon=nejen-install
+Categories=System;
