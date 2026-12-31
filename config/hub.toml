@@ -1,27 +1,18 @@
-# The NEJEN hub (Super+N).
+# The NEJEN hub (Super+N). Add your own entries in ~/.config/nejen/hub.toml: a
+# [menu.<name>] with the same name replaces the one here.
 #
-# One menu for everything that has no dedicated key. The hub is data:
-# `nejen hub` walks this file and drives the picker; it contains no
-# hardcoded menu logic. Add or reshape entries here, or overlay your own
-# hub at ~/.config/nejen/hub.toml (a [menu.<name>] with the same name
-# replaces the shipped one; new menus are added).
-#
-# Item forms:
 #   { label, run }                 run a command
-#   { label, menu }                open [menu.<name>] as the next level
-#   { label, run, confirm = true } ask before running
-#   { label, each, run }           open a level built at runtime: run `each`,
-#                                  one item per output line, "{}" in `run` is
-#                                  the line, passed as one argument
-#
-# A branch opens one level per screen, named by the breadcrumb prompt
-# ("NEJEN > THEME > WALLPAPER"); Escape steps back up one level.
+#   { label, menu }                open [menu.<name>]
+#   { label, run, confirm = true } ask first
+#   { label, each, run }           one item per line that `each` prints; "{}" in
+#                                  `run` is that line, as one argument
 
 [menu.root]
 title = "NEJEN"
 items = [
   { label = "Theme", menu = "theme" },
   { label = "Capture", menu = "capture" },
+  { label = "Timer", run = "reloj panel" },
   { label = "Toggles", menu = "toggles" },
   { label = "Displays", menu = "displays" },
   { label = "Connect", menu = "connect" },
@@ -80,6 +71,7 @@ items = [
 title = "Toggles"
 items = [
   { label = "Bar", run = "nejen bar toggle" },
+  { label = "Pinned clock", run = "reloj pin" },
   { label = "Nightlight", run = "nejen night toggle" },
   { label = "Idle lock (caffeine)", run = "nejen idle toggle" },
   { label = "Do not disturb", run = "nejen dnd toggle" },

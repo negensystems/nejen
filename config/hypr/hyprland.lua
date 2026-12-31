@@ -1,12 +1,5 @@
--- NEJEN Hyprland entry point.
---
--- Loaded through the thin ~/.config/hypr/hyprland.lua written by
--- install.sh; the user's ~/.config/hypr/overrides.lua is loaded after
--- this whole file and wins over everything here. $NEJEN_PATH is exported
--- at session launch by uwsm (config/uwsm/env).
---
--- Precedence, lowest to highest: core defaults -> rendered keymap ->
--- rendered theme -> this machine's setup -> user overrides.
+-- NEJEN's Hyprland config, loaded by ~/.config/hypr/hyprland.lua. Later files win:
+-- core, keymap, theme, this machine's setup, then the user's overrides.lua.
 
 local home = os.getenv("HOME") or ""
 local stateHome = os.getenv("XDG_STATE_HOME")
@@ -40,20 +33,25 @@ end
 
 local hyprDir = resolveHyprDir()
 
+-- Without uwsm these are not set, and every key that runs `nejen` does nothing.
+if (os.getenv("NEJEN_PATH") or "") == "" then
+    local nejenPath = hyprDir:gsub("/config/hypr$", "")
+    hl.env("NEJEN_PATH", nejenPath)
+    hl.env("PATH", nejenPath .. "/bin:" .. (os.getenv("PATH") or "/usr/bin"))
+end
+
 dofile(hyprDir .. "/core/session.lua")
 dofile(hyprDir .. "/core/surface.lua")
 dofile(hyprDir .. "/core/devices.lua")
 dofile(hyprDir .. "/core/cleaning.lua")
 dofile(hyprDir .. "/core/rules.lua")
 
--- Keybindings, rendered from keymap.toml by `nejen keymap render`.
--- Rebind in ~/.config/nejen/keymap.toml, never here.
+-- Rendered by `nejen keymap render`. Rebind in ~/.config/nejen/keymap.toml.
 loadOptional(stateHome .. "/nejen/keymap/hyprland.lua")
 
--- Active theme (border colors etc), written by `nejen theme set`.
+-- Rendered by `nejen theme set`.
 loadOptional(stateHome .. "/nejen/theme/hyprland.lua")
 
--- This machine's opinionated setup.
 dofile(hyprDir .. "/monitors.lua")
 dofile(hyprDir .. "/input.lua")
 dofile(hyprDir .. "/envs.lua")

@@ -25,24 +25,36 @@ Wallpapers can be changed directly from the hub menu or via keyboard shortcuts:
 
 ![Cycling wallpapers from the hub](docs/images/demo.gif)
 
-## Requirements
-
-* **Arch Linux**, or a derivative that uses `pacman`.
-* **`git`**, to clone the repository.
-* **`go`**, which compiles the `nejen` dispatcher. This is a standing requirement rather than a one-off build dependency: `nejen update` rebuilds the binary after every pull.
-* **`base-devel`**, for `makepkg`. Parts of the desktop come from the AUR and have to be built, notably `walker` and `elephant` (the launcher and the hub backend).
-
-```sh
-sudo pacman -S --needed git go base-devel
-```
-
-If `paru` or `yay` is already on `PATH`, the installer uses it. If neither is, it builds `paru` from the AUR first; that pulls a Rust toolchain as a build dependency and adds a few minutes to the first install. Everything else listed in `packages/core.txt` is installed for you.
-
 ## Installation
 
-Clone the repository into place and run the installer:
+There are two ways in: the ISO, which turns a whole computer over to NEJEN, and `install.sh`, which adds it to an Arch Linux you already have.
+
+### From the ISO
+
+The ISO starts the NEJEN desktop straight from a USB stick, so you can check your screen, sound, and Wi-Fi before anything is written to the computer. The installer is on it, and needs no network.
+
+You need a 64-bit PC, a USB stick of at least 4 GB, and a disk of at least 16 GB that may be **erased completely**. There is no dual-boot option; to keep another system, install Arch next to it yourself and use `install.sh`.
+
+1. **Download the ISO** from [negensystems.com/iso](https://negensystems.com/iso), and check it against the `.sha256` file that comes with it: `sha256sum -c nejen-*.iso.sha256` on Linux, `certutil -hashfile <file> SHA256` on Windows. A damaged ISO can fail anywhere between the boot menu and the end of the installation.
+2. **Write the ISO to the stick** as an image. Copying the file onto a formatted stick does not make it bootable. On Windows, use balenaEtcher, or Rufus in *DD Image mode*. On Linux, find the stick with `lsblk`, then:
+
+   ```sh
+   sudo dd if=nejen-*-x86_64.iso of=/dev/sdX bs=4M oflag=direct conv=fsync status=progress
+   ```
+
+3. **Turn Secure Boot off** in the computer's firmware setup. The boot loader is not signed, so with Secure Boot on the computer refuses the stick.
+4. **Start from the stick** through the boot menu (often `F12`, `F10`, `F8`, or `Esc` right after power on). If the screen stays black after the NEJEN menu, restart and pick the *text installer* entry.
+5. **Answer the installer**, which opens by itself: keyboard, disk, encryption, user, computer name, time zone. Nothing is written until you type `erase` at the very end.
+6. **Restart** when it asks, take the stick out as soon as the screen goes dark, and log in.
+
+If the installer stops with an error, its log is in `/var/log/nejen-disk.log`; please attach it when you report the problem.
+
+### On an existing Arch Linux
+
+You need Arch, or a derivative that uses `pacman`, installed on the disk (the Arch install medium itself will not do), a network connection, and a normal user who may use `sudo`. Do not run the installer as root: parts of the desktop come from the AUR, which cannot be used as root.
 
 ```sh
+sudo pacman -Syu --needed git go base-devel
 git clone https://github.com/negensystems/nejen.git ~/.local/share/nejen
 cd ~/.local/share/nejen
 ./install.sh
@@ -50,19 +62,31 @@ cd ~/.local/share/nejen
 
 This sets up a whole desktop, so it is not a light touch. The installer will:
 
-* install every package in `packages/core.txt` through `pacman` and an AUR helper, bootstrapping `paru` if you have neither it nor `yay`;
+* upgrade the system and install every package in `packages/core.txt`, through `pacman`, GitHub (for [Reloj](https://github.com/negensystems/reloj), the clock), and an AUR helper (`paru`, which it installs if you have neither it nor `yay`);
 * compile `bin/nejen` and link it into `~/.local/bin`, with bash completion;
-* write generated configs for Hyprland, Waybar, Alacritty, SwayOSD, Mako, btop, and bluetuith into `~/.config`, and symlink the `fastfetch`, `walker`, `nvim`, and `uwsm` config directories;
+* write generated configs for Hyprland, Waybar, Alacritty, SwayOSD, Mako, btop, bluetuith, and Reloj into `~/.config`, and symlink the `fastfetch`, `walker`, `nvim`, and `uwsm` config directories;
 * append a `source` line to `~/.bashrc`, and create `~/.XCompose` if you do not already have one;
-* enable a systemd user timer for battery monitoring on laptops.
+* enable Bluetooth, a systemd user timer for battery monitoring on laptops, and, if the computer has no graphical login yet, a login screen (`greetd`).
 
 Any file it would overwrite that NEJEN did not generate is moved aside to `<file>.pre-nejen.bak` first, so an existing setup stays recoverable. Pass `--no-packages` to skip the package step on a machine that already has them.
 
-After installing, log into a Hyprland session and verify your setup:
+The AUR packages come last. If one of them fails to build, the desktop is set up regardless, and the installer ends by naming what is missing; `nejen install deps` tries again. The very last one, the screen-share picker, is compiled from source, which can take half an hour on a machine with 4 GB of RAM. You can stop it there and run `nejen install deps` another time.
+
+Restart when it is done and log in. If you already had a login screen, such as GDM or SDDM, pick **Hyprland (uwsm-managed)** as the session.
+
+NEJEN leaves the rest of an existing system alone. `nejen install system` applies the machine-wide defaults that the ISO comes with: a `ufw` firewall that drops incoming connections (SSH too: run `sudo ufw allow ssh` first if you need it), clock synchronization, `systemd-resolved`, and the boot splash (which stays hidden until `splash` is on your kernel command line).
+
+### Checking the result
 
 ```sh
 nejen doctor
 ```
+
+This names anything that is missing or misconfigured, with the command that fixes it.
+
+### Building the ISO
+
+`archiso/build.sh` builds the ISO from your checkout into `archiso/out`. It ships exactly `packages/core.txt` plus `archiso/packages.live`, so a package added to the manifest reaches both kinds of install. The header of the script lists what it needs.
 
 ## Commands
 
@@ -90,6 +114,7 @@ These are the essential bindings for navigating the desktop and managing windows
 | **Switch Workspace** | `Super + 1-0` |
 | **Move to Workspace** | `Super + Shift + 1-0` |
 | **Close Window** | `Super+Q` |
+| **Timer and Stopwatch** | `Super+Ctrl+T` |
 
 ### General
 
@@ -103,6 +128,8 @@ These are the essential bindings for navigating the desktop and managing windows
 | `nejen hub` | Open the main action menu (`Super+N`) |
 | `nejen hub session` | Open power and session menu (`Super+Shift+N`) |
 | `nejen lock` | Lock the screen (`Ctrl+Escape`) |
+| `nejen install deps` | Install the NEJEN packages that are missing |
+| `nejen install system` | Set up the firewall, clock, DNS, and boot splash |
 
 ### Theming & Display
 
@@ -146,6 +173,7 @@ Place your overrides in the corresponding files. These load last and take priori
 * **Hub Actions**: `~/.config/nejen/hub.toml`
 * **Hyprland Settings**: `~/.config/hypr/overrides.lua`
 * **Waybar Styling**: `~/.config/waybar/overrides.css`
+* **Reloj Styling**: `~/.config/reloj/overrides.css`
 * **Alacritty Configuration**: `~/.config/alacritty/overrides.toml`
 * **Custom Themes**: `~/.config/nejen/themes/<name>/theme.toml`
 * **Wallpapers**: `~/.config/nejen/backgrounds/`
@@ -201,7 +229,7 @@ These actions are also available under **Theme > Wallpaper** in the hub (`Super+
 | Custom duration | | `nejen keyboard clean --for 2m` |
 | Finish early | middle click | `nejen keyboard clean --stop` |
 
-This mode is also available under **Toggles > Cleaning mode** in the hub (`Super+N`). While active, Waybar shows a `󰌐` indicator that can be clicked to exit immediately.
+This mode is also available under **Toggles > Cleaning mode** in the hub (`Super+N`). While active, Waybar shows a keyboard indicator that can be clicked to exit immediately.
 
 Durations accept formats like `45`, `45s`, or `1m30s` (clamped between 5 seconds and 5 minutes). You can exit cleaning mode at any time via timeout, `nejen keyboard clean --stop`, middle clicking the overlay, or clicking the Waybar indicator.
 
@@ -226,12 +254,19 @@ Weather and countdown modules are built directly into the `nejen` binary, so the
 * **Weather** (`nejen weather`): Location-aware weather via Open-Meteo (no API key required). Set static coordinates in `~/.config/nejen/weather.toml` (useful when on a VPN), or let it auto-detect via IP.
 * **Countdown** (`nejen countdown`): Target date counter manageable from Waybar via `nejen countdown menu`. Events are stored in `~/.config/nejen/countdown.json`.
 
+## Timer and Stopwatch
+
+The bar's timer is [Reloj](https://github.com/negensystems/reloj), a small app of its own. Click it, press `Super+Ctrl+T`, or pick **Timer** in the hub to open its panel: presets, typed durations such as `1h30m`, and a stopwatch. On the bar, middle click starts or pauses the timer, right click resets it, and scrolling adds or removes a minute.
+
+The clock itself stays hidden until it is needed. To keep it on screen, press the pin in its panel or choose **Toggles > Pinned clock**. It follows the active theme, and `nejen update` keeps it up to date.
+
 ## Project Structure
 
 * `cmd/nejen/`: Go source code for the CLI dispatcher and helper commands.
 * `config/`: Default configurations (Hyprland, Waybar, Walker, Alacritty, Neovim, etc.).
 * `themes/` & `templates/`: Theme definitions and config templates.
 * `packages/`: Package list (`core.txt` for base setup).
+* `archiso/`: The live and install medium, built by `archiso/build.sh`.
 * `packaging/`: PKGBUILD for building NEJEN as a pacman-owned package. The git-clone install above is the supported path; see the comments in the file for the rest.
 
 ## Why Go?

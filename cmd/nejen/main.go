@@ -22,9 +22,7 @@ func getNejenPath() string {
 	return "/usr/share/nejen"
 }
 
-// nejenSelf is the path to this binary, for subcommands that need to
-// re-enter the dispatcher as a separate process. Falls back to argv[0],
-// which resolves through PATH.
+// nejenSelf is the path to this binary. The fallback resolves through PATH.
 func nejenSelf() string {
 	if exe, err := os.Executable(); err == nil {
 		return exe
@@ -108,9 +106,7 @@ func runDoctor(nejenPath string) {
 		}
 	}
 
-	// Only a dev-mode tree keeps the dispatcher under NEJEN_PATH/bin, and only
-	// there can it be stale or unbuilt. A packaged install gets it from pacman
-	// at /usr/bin/nejen, so requiring bin/ failed every packaged machine.
+	// Only a dev-mode tree has bin/: a packaged install has /usr/bin/nejen.
 	devDispatcher := filepath.Join(nejenPath, "bin", "nejen")
 	if stat, err := os.Stat(devDispatcher); err == nil && !stat.IsDir() && stat.Mode()&0111 != 0 {
 		pass("dispatcher built: " + devDispatcher)
@@ -138,7 +134,7 @@ func runDoctor(nejenPath string) {
 	optionalCmds := []string{
 		"gum", "walker", "uwsm", "makoctl", "brightnessctl", "swayosd-client", "slurp", "grim", "satty",
 		"hyprpicker", "gpu-screen-recorder", "wl-copy", "elephant", "wiremix", "bluetuith",
-		"hyprlock", "hypridle", "hyprsunset", "btop", "swaybg", "zenity",
+		"hyprlock", "hypridle", "hyprsunset", "btop", "swaybg", "zenity", "reloj",
 	}
 	var missingOptional []string
 	for _, cmd := range optionalCmds {
@@ -152,13 +148,33 @@ func runDoctor(nejenPath string) {
 		warn(fmt.Sprintf("optional commands missing (some subcommands degrade): %s", strings.Join(missingOptional, " ")))
 	}
 
-	// Check if NTP is enabled and synchronized.
+	if missing, err := missingPackages(nejenPath); err != nil {
+		warn(fmt.Sprintf("cannot compare the installed packages with packages/core.txt: %v", err))
+	} else if len(missing) == 0 {
+		pass("every NEJEN package is installed")
+	} else {
+		warn(fmt.Sprintf("NEJEN packages missing: %s (fix: nejen install deps)", strings.Join(missing, " ")))
+	}
+
+	tty1Login, _ := filepath.Glob("/etc/systemd/system/getty@tty1.service.d/*.conf")
+	if _, err := os.Lstat("/etc/systemd/system/display-manager.service"); err == nil || len(tty1Login) > 0 {
+		pass("a login screen is enabled")
+	} else {
+		warn("no login screen is enabled; NEJEN has to be started by hand (fix: run install.sh again)")
+	}
+
+	if exec.Command("systemctl", "is-active", "--quiet", "NetworkManager.service").Run() == nil {
+		pass("NetworkManager is running")
+	} else {
+		warn("NetworkManager is not running, and the Wi-Fi menu needs it (fix: sudo systemctl enable --now NetworkManager, after disabling iwd or whatever else manages the network)")
+	}
+
 	if _, err := exec.LookPath("timedatectl"); err != nil {
 		warn("cannot check the system clock: timedatectl not on PATH")
 	} else if out, err := exec.Command("timedatectl", "show", "--property=NTP", "--property=NTPSynchronized").Output(); err != nil {
 		warn("cannot check the system clock: timedatectl failed")
 	} else {
-		// Parse properties since `--value` doesn't guarantee order.
+		// `--value` does not guarantee the order.
 		props := map[string]string{}
 		for _, line := range strings.Split(string(out), "\n") {
 			if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
@@ -184,8 +200,7 @@ func runDoctor(nejenPath string) {
 	}
 }
 
-// helpText is curated by hand: the registry also holds every bar module and
-// internal step, and listing all of it would bury the commands people type.
+// helpText is written by hand: the registry also holds bar modules and internal steps.
 const helpText = `Usage: nejen <command> [args...]
 
 NEJEN, an opinionated Arch + Hyprland desktop.
@@ -198,6 +213,8 @@ Core & system
   keys                      Open the searchable keybinding sheet
   hub [menu]                Open the action menu (default: root)
   lock                      Lock the screen
+  install deps              Install the NEJEN packages that are missing
+  install system            Set up the firewall, clock, DNS and boot splash
 
 Theming & display
   theme list                List installed themes
@@ -233,11 +250,7 @@ func showHelp() {
 }
 
 func runOpenBrowser(args []string) {
-	cmdOut, err := exec.Command("xdg-settings", "get", "default-web-browser").Output()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "nejen open browser: failed to get default browser\n")
-		os.Exit(1)
-	}
+	cmdOut, _ := exec.Command("xdg-settings", "get", "default-web-browser").Output()
 	desktopId := strings.TrimSpace(string(cmdOut))
 
 	home, _ := os.UserHomeDir()
@@ -269,8 +282,13 @@ func runOpenBrowser(args []string) {
 	}
 
 	if len(browserCmd) == 0 {
-		fmt.Fprintf(os.Stderr, "nejen open browser: no default browser found (xdg-settings said '%s')\n", desktopId)
-		os.Exit(1)
+		b := preferredBrowser(discoverBrowsers())
+		if b == nil {
+			fmt.Fprintf(os.Stderr, "nejen open browser: no browser is installed\n")
+			exec.Command("notify-send", "-u", "critical", "No browser is installed", "To install the default one, run: nejen install deps").Run()
+			os.Exit(1)
+		}
+		desktopId, browserCmd = b.id, b.execTokens
 	}
 
 	privateFlag := "--incognito"
@@ -338,8 +356,6 @@ func main() {
 	command := os.Args[1]
 
 	if command == "--internal-complete" {
-		// Space-separated exactly as the dispatcher matches them ("theme bg
-		// set"); the completion script walks the words one at a time.
 		names := append(listCommands(), "doctor", "help", "open browser", "theme current", "version")
 		sort.Strings(names)
 		for _, name := range names {
@@ -351,8 +367,7 @@ func main() {
 		return
 	}
 
-	// Find the longest match in the registry
-	// For `nejen a b c`, try "a b c", then "a b", then "a"
+	// Longest match first: for `nejen a b c` try "a b c", then "a b", then "a".
 	for n := len(os.Args) - 1; n >= 1; n-- {
 		cmdName := strings.Join(os.Args[1:n+1], " ")
 		if runCommand(cmdName, os.Args[n+1:]) {
@@ -360,7 +375,7 @@ func main() {
 		}
 	}
 
-	// Hardcoded fallbacks for the initial commands
+	// Commands that are not in the registry.
 	switch command {
 	case "help", "--help", "-h":
 		showHelp()

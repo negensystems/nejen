@@ -94,6 +94,15 @@ func findThemeDir(name, nejenPath string) (string, error) {
 	return "", fmt.Errorf("theme '%s' not found (searched: %s)", name, strings.Join(candidates, ", "))
 }
 
+func themeOutDir() string {
+	stateHome := os.Getenv("XDG_STATE_HOME")
+	if stateHome == "" {
+		home, _ := os.UserHomeDir()
+		stateHome = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(stateHome, "nejen", "theme")
+}
+
 func runThemeRender(args []string) {
 	if len(args) != 1 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprintln(os.Stderr, "usage: nejen theme render <name>")
@@ -134,12 +143,7 @@ func runThemeRender(args []string) {
 		os.Exit(1)
 	}
 
-	stateHome := os.Getenv("XDG_STATE_HOME")
-	if stateHome == "" {
-		home, _ := os.UserHomeDir()
-		stateHome = filepath.Join(home, ".local", "state")
-	}
-	outDir := filepath.Join(stateHome, "nejen", "theme")
+	outDir := themeOutDir()
 
 	var errorsList []string
 	rendered := make(map[string]string)
@@ -147,9 +151,6 @@ func runThemeRender(args []string) {
 	for _, tpl := range templates {
 		contentBytes, err := os.ReadFile(filepath.Join(templatesDir, tpl))
 		if err != nil {
-			// Skipping in silence left the previous render of this file in
-			// place, so the theme looked applied while one config kept the
-			// old theme's values.
 			errorsList = append(errorsList, fmt.Sprintf("%s: %v", tpl, err))
 			continue
 		}
@@ -195,11 +196,7 @@ func runThemeRender(args []string) {
 		os.Exit(1)
 	}
 
-	// Written through a temp file and renamed, the way the keymap renderer
-	// does it. These outputs are sourced live by hyprland, waybar and the
-	// lock screen: a write interrupted midway leaves a truncated config that
-	// those programs fail to parse. The errors were also being discarded, so
-	// a failed render still reported success.
+	// Written aside and renamed: Hyprland, waybar and the lock screen read these live.
 	for outName, text := range rendered {
 		outPath := filepath.Join(outDir, outName)
 		tmpPath := outPath + ".tmp"
@@ -211,6 +208,9 @@ func runThemeRender(args []string) {
 			os.Remove(tmpPath)
 			errorsList = append(errorsList, fmt.Sprintf("%s: %v", outName, err))
 		}
+	}
+	if err := sizeLockScreen(outDir); err != nil {
+		errorsList = append(errorsList, err.Error())
 	}
 
 	if len(errorsList) > 0 {

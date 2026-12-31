@@ -1,15 +1,9 @@
-# NEJEN default keymap.
+# NEJEN's keybindings. `nejen keymap render` turns them into Hyprland binds.
+# Rebind in ~/.config/nejen/keymap.toml: a [[bind]] with the same `keys` replaces
+# the one here, and `unbind = ["super+x"]` removes it.
 #
-# This file is the single source of truth for every shipped keybinding.
-# `nejen keymap render` turns it into Hyprland bind lines; `nejen keys`
-# shows it as the searchable key reference. Rebind keys by writing
-# ~/.config/nejen/keymap.toml (same schema): a [[bind]] with the same
-# `keys` replaces the default, new chords are added, and
-# `unbind = ["super+x"]` removes a default outright.
-#
-# The scheme, in one breath: Super+key acts on the focused window or a
-# core app; Shift strengthens or inverts; Ctrl reaches the less common
-# variant; Super+N is NEJEN's hub for everything that has no key.
+# Super+key acts on the window or opens an app, Shift strengthens or inverts it, and
+# Ctrl is for the rarer variant.
 
 # ── Apps ────────────────────────────────────────────────────────────────
 
@@ -56,17 +50,20 @@ run = "nejen open editor"
 group = "apps"
 
 [[bind]]
+keys = "super+ctrl+t"
+desc = "Timer and stopwatch (Reloj)"
+run = "reloj panel"
+group = "apps"
+
+[[bind]]
 keys = "super+shift+t"
 desc = "System activity (btop)"
 run = "nejen open tui btop"
 group = "apps"
 
 # ── Clipboard ───────────────────────────────────────────────────────────
-#
-# Ctrl+C means SIGINT in a terminal, so no single chord copies everywhere.
-# `nejen clip` gives Super+C/Super+V that meaning instead: it replays the
-# chord the focused window understands (Ctrl+Shift in terminals, plain
-# Ctrl elsewhere) into that window.
+# Ctrl+C means SIGINT in a terminal, so `nejen clip` sends what the window
+# understands: Ctrl+Shift in terminals, Ctrl elsewhere.
 
 [[bind]]
 keys = "super+c"
@@ -567,8 +564,7 @@ desc = "Toggle idle lock (caffeine)"
 run = "nejen idle toggle"
 group = "toggles"
 
-# Deliberately a three-finger chord. Every other toggle here is cheap to
-# hit by accident; this one takes the keyboard away for half a minute.
+# Three fingers on purpose: this takes the keyboard away for half a minute.
 [[bind]]
 keys = "super+alt+k"
 desc = "Cleaning mode (keyboard off to wipe)"

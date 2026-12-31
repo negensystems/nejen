@@ -1,5 +1,5 @@
 archiso/local-repo/
-archiso/airootfs/etc/skel/nejen/
+archiso/out/
 *.iso
 
 __pycache__/
@@ -10,9 +10,7 @@ __pycache__/
 
 bin/nejen
 
-# Extracted initramfs, if one is ever unpacked here again while debugging
-# the boot splash. Root-anchored: shipped system files live under config/
-# and system/, never at the repo root.
+# An initramfs unpacked here while debugging the boot splash.
 /usr/
 /etc/
 /var/

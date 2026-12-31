@@ -1,22 +1,7 @@
-# ${meta.name}: hyprlock lock screen, written by `nejen theme render`.
+# ${meta.name} lock screen. Your own changes go in ~/.config/hypr/hyprlock-overrides.conf.
 #
-# This file is the complete themed lock screen (colors AND layout). It is
-# sourced by $NEJEN_PATH/config/hypr/hyprlock.conf, and users can adjust it
-# afterwards from ~/.config/hypr/hyprlock-overrides.conf.
-#
-# The scene is the desktop's own chrome held still: the wallpaper pushed back
-# under blur, then waybar's panel treatment (65% background fill, hairline
-# slate border, accent bloom) on the one thing that is asking for something,
-# the passphrase field. The NEJEN mark sits bare beneath it, the same block
-# wordmark the boot splash draws and `nejen open about` prints, so lock, boot
-# and About show one mark rather than three interpretations of it.
-#
-# hyprlock has no font_weight key; weight comes from pango markup on the text.
-#
-# Sizes and positions below are DEVICE pixels, not logical ones: on a fractional-
-# scaled output hyprlock configures its surface at the pixel size and lays out in
-# that space, so a 200% display wants numbers twice as large as the wiki's
-# examples suggest. These are tuned against 3840x2400.
+# Sizes are device pixels for 3840x2400: `nejen lock` scales them to the display.
+# hyprlock has no font_weight key, so weight comes from pango markup.
 
 # Palette
 $text       = rgba(${palette.foreground.nohash}ff)
@@ -46,8 +31,7 @@ animations {
     animation = inputFieldDots, 1, 2, nejen
 }
 
-# Current wallpaper, pushed well back: the panels above are translucent, and
-# they only read as panels against something dimmer than they are.
+# Dimmed, so that the panels stand out
 background {
     monitor =
     path = ~/.local/state/nejen/background
@@ -91,7 +75,7 @@ label {
 # Who is unlocking
 label {
     monitor =
-    text = cmd[update:0] echo "<span weight='bold'>$USER@$(hostname)</span>"
+    text = cmd[update:0] echo "<span weight='bold'>$USER@$(uname -n)</span>"
     color = $accent
     font_size = 22
     font_family = $font
@@ -103,8 +87,7 @@ label {
     shadow_color = $glow
 }
 
-# Passphrase field: a waybar module that takes input. Quiet until touched,
-# accent on success, error red on failure.
+# Passphrase field
 input-field {
     monitor =
     size = 570, 88
@@ -137,16 +120,8 @@ input-field {
     shadow_color = $bloom
 }
 
-# NEJEN mark: mark.png, the block wordmark from logo.txt, rendered by
-# config/plymouth/src/render-assets.sh and linked to ~/.config/nejen/branding/
-# by the installer. Swap that link to put your own mark on the lock screen.
-#
-# The art is authored on a square canvas with the wordmark centred in it,
-# because hyprlock lays an image out in a box of `size` x `size`: a square
-# source keeps the mark's proportions whatever the widget does with the box,
-# at the cost of the position naming the box rather than the ink. The ink
-# therefore sits at position + size/2 off the bottom edge: 210px here, where
-# the badge it replaces sat at 217.
+# NEJEN mark: replace ~/.config/nejen/branding/mark.png to use your own. The image is
+# square, so the ink sits at position + size/2 from the bottom edge.
 image {
     monitor =
     path = ~/.config/nejen/branding/mark.png

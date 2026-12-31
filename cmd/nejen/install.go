@@ -5,7 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 func init() {
@@ -21,17 +26,15 @@ func installWarn(format string, a ...interface{}) {
 	fmt.Printf("\033[33m==>\033[0m "+format+"\n", a...)
 }
 
-// backupForeign moves aside a file NEJEN did not generate, so the caller can
-// write in its place. It reports an error rather than returning silently when
-// the move fails: callers overwrite the target immediately afterwards, so a
-// swallowed failure destroys the very file this is meant to preserve.
+// backupForeign moves aside a file NEJEN did not generate. Callers overwrite the
+// target next, so a failed move has to be an error.
 func backupForeign(target string) error {
 	info, err := os.Lstat(target)
 	if err != nil {
-		return nil // does not exist
+		return nil
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return nil // symlink
+		return nil
 	}
 
 	if !info.IsDir() {
@@ -52,10 +55,8 @@ func backupForeign(target string) error {
 	return nil
 }
 
-// backupNameFor never reuses an existing backup path. The first .pre-nejen.bak
-// holds the configuration from before NEJEN was installed at all, the one
-// copy that cannot be regenerated, so a second install finding another
-// foreign file gets a numbered name instead of overwriting it.
+// backupNameFor never reuses a name: the first backup is the only copy of the
+// configuration from before NEJEN.
 func backupNameFor(target string) string {
 	backup := target + ".pre-nejen.bak"
 	if _, err := os.Lstat(backup); err != nil {
@@ -106,10 +107,8 @@ func linkTo(src, target string) {
 	}
 }
 
-// resolveManifest turns a --packages value into a manifest path, or "" if
-// there is none. A value shaped like a path (a separator, or a .txt suffix)
-// is taken literally; a bare word is a name under packages/, source tree
-// first -- so a stray "core" in the working directory cannot hijack it.
+// resolveManifest takes a path (a separator or .txt) literally. A bare word is a
+// name under packages/, in the source tree first.
 func resolveManifest(value, sourcePath, nejenPath string) string {
 	if strings.ContainsRune(value, filepath.Separator) || strings.HasSuffix(value, ".txt") {
 		if info, err := os.Stat(value); err == nil && !info.IsDir() {
@@ -129,7 +128,6 @@ func resolveManifest(value, sourcePath, nejenPath string) string {
 	return ""
 }
 
-// aurHelper returns the AUR helper on PATH, or "" if there is none.
 func aurHelper() string {
 	for _, helper := range []string{"paru", "yay"} {
 		if _, err := exec.LookPath(helper); err == nil {
@@ -139,12 +137,7 @@ func aurHelper() string {
 	return ""
 }
 
-// bootstrapAURHelper builds paru from the AUR, returning the helper now on
-// PATH or "" if it could not. The AUR is where walker and elephant live, so
-// skipping it costs the launcher and the hub.
-//
-// paru and not paru-bin, tempting as skipping the Rust build is: they
-// conflict by design, and the manifest asks for paru immediately after.
+// bootstrapAURHelper installs paru, and returns "" if it could not.
 func bootstrapAURHelper() string {
 	for _, tool := range []string{"git", "makepkg"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -153,37 +146,300 @@ func bootstrapAURHelper() string {
 		}
 	}
 
-	installLog("No AUR helper found - building paru from the AUR.")
-	installLog("This pulls a Rust toolchain as a build dependency and takes a few minutes.")
+	installLog("No AUR helper found - installing paru from the AUR.")
+	if err := buildFromAUR("paru-bin"); err != nil {
+		installWarn("paru-bin: %v", err)
+	} else if exec.Command("paru", "--version").Run() == nil {
+		return "paru"
+	} else {
+		// The prebuilt binary can lag behind a new pacman release.
+		installWarn("The prebuilt paru does not run with this pacman version.")
+		runVisible("sudo", "pacman", "-Rns", "--noconfirm", "paru-bin")
+	}
 
-	dir, err := os.MkdirTemp("", "nejen-paru-")
-	if err != nil {
+	installLog("Building paru from source instead. This pulls a Rust toolchain and takes a while.")
+	if err := buildFromAUR("paru"); err != nil {
 		installWarn("Cannot bootstrap paru: %v", err)
 		return ""
 	}
-	defer os.RemoveAll(dir)
-
-	src := filepath.Join(dir, "paru")
-	clone := exec.Command("git", "clone", "--depth", "1", "https://aur.archlinux.org/paru.git", src)
-	clone.Stdout = os.Stdout
-	clone.Stderr = os.Stderr
-	if err := clone.Run(); err != nil {
-		installWarn("Cannot bootstrap paru: git clone failed: %v", err)
-		return ""
-	}
-
-	// -s pulls the build deps, -i installs the result. makepkg refuses root.
-	build := exec.Command("makepkg", "-si", "--needed", "--noconfirm")
-	build.Dir = src
-	build.Stdout = os.Stdout
-	build.Stderr = os.Stderr
-	build.Stdin = os.Stdin
-	if err := build.Run(); err != nil {
-		installWarn("Cannot bootstrap paru: makepkg failed: %v", err)
-		return ""
-	}
-
 	return aurHelper()
+}
+
+func buildFromAUR(pkg string) error {
+	return buildPackage("https://aur.archlinux.org/"+pkg+".git", ".")
+}
+
+// buildPackage installs the package whose PKGBUILD is in dir of a git repository.
+func buildPackage(url, dir string) error {
+	tmp, err := os.MkdirTemp("", "nejen-build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+
+	src := filepath.Join(tmp, "src")
+	if err := runVisible("git", "clone", "--depth", "1", url, src); err != nil {
+		return fmt.Errorf("git clone failed: %w", err)
+	}
+
+	build := exec.Command("makepkg", "-si", "--needed", "--noconfirm")
+	build.Dir = filepath.Join(src, dir)
+	// On its own, makepkg makes sudo ask for the password every time.
+	build.Env = append(os.Environ(), "PACMAN_AUTH=sudo")
+	build.Stdin, build.Stdout, build.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := build.Run(); err != nil {
+		return fmt.Errorf("makepkg failed: %w", err)
+	}
+	return nil
+}
+
+func runVisible(name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+func parseManifest(text string) (official, aur, negen []string) {
+	section := ""
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "## Official repos"):
+			section = "official"
+		case strings.HasPrefix(line, "## AUR"):
+			section = "aur"
+		case strings.HasPrefix(line, "## NEGEN SYSTEMS"):
+			section = "negen"
+		case line == "" || strings.HasPrefix(line, "#"):
+		case section == "official":
+			official = append(official, line)
+		case section == "aur":
+			aur = append(aur, line)
+		case section == "negen":
+			negen = append(negen, line)
+		}
+	}
+	return official, aur, negen
+}
+
+// notInstalled counts "walker-bin" as installed when "walker" is: such pairs
+// conflict, so asking for the other one would fail.
+func notInstalled(pkgs []string) []string {
+	unmet := func(names []string) map[string]bool {
+		set := map[string]bool{}
+		out, _ := exec.Command("pacman", append([]string{"-T"}, names...)...).Output()
+		for _, name := range strings.Fields(string(out)) {
+			set[name] = true
+		}
+		return set
+	}
+	var source []string
+	for _, pkg := range pkgs {
+		source = append(source, strings.TrimSuffix(strings.TrimSuffix(pkg, "-bin"), "-git"))
+	}
+	noBinary, noSource := unmet(pkgs), unmet(source)
+
+	var missing []string
+	for i, pkg := range pkgs {
+		if noBinary[pkg] && noSource[source[i]] {
+			missing = append(missing, pkg)
+		}
+	}
+	return missing
+}
+
+func missingPackages(nejenPath string) ([]string, error) {
+	b, err := os.ReadFile(resolveManifest("core", "", nejenPath))
+	if err != nil {
+		return nil, err
+	}
+	official, aur, negen := parseManifest(string(b))
+	return notInstalled(slices.Concat(official, aur, negen)), nil
+}
+
+// installOfficial upgrades as well: Arch does not support partial upgrades.
+func installOfficial(pkgs []string) error {
+	if len(pkgs) == 0 {
+		return nil
+	}
+	installLog("Installing %d official-repo packages...", len(pkgs))
+	return runVisible("sudo", append([]string{"pacman", "-Syu", "--needed", "--noconfirm"}, pkgs...)...)
+}
+
+// installAUR returns the packages that are still missing afterwards.
+func installAUR(pkgs []string) []string {
+	pkgs = notInstalled(pkgs)
+	if len(pkgs) == 0 {
+		return nil
+	}
+
+	helper := aurHelper()
+	if helper == "" {
+		helper = bootstrapAURHelper()
+	}
+	if helper == "" {
+		return pkgs
+	}
+
+	pkgs = notInstalled(pkgs)
+	installLog("Installing from the AUR via %s: %s", helper, strings.Join(pkgs, " "))
+	installLog("Compiling some of these can take long on a small machine. The rest of NEJEN is set up")
+	installLog("already, so you may stop here and run `nejen install deps` another time.")
+	info := exec.Command(helper, append([]string{"-Si", "--aur"}, pkgs...)...)
+	info.Env = append(os.Environ(), "LC_ALL=C")
+	found, _ := info.Output()
+	available := namedIn(string(found), pkgs)
+
+	limitBuildJobs()
+	args := []string{"-S", "--needed", "--noconfirm"}
+	if runVisible(helper, append(args, available...)...) != nil {
+		// One failed build can stop the rest, so those get their own try.
+		for _, pkg := range notInstalled(available) {
+			installWarn("Trying %s on its own...", pkg)
+			runVisible(helper, append(args, pkg)...)
+		}
+	}
+	return notInstalled(pkgs)
+}
+
+// installNegen returns the packages that are still missing afterwards.
+func installNegen(pkgs []string) []string {
+	for _, pkg := range notInstalled(pkgs) {
+		installLog("Building %s from GitHub...", pkg)
+		buildNegen(pkg)
+	}
+	return notInstalled(pkgs)
+}
+
+func buildNegen(pkg string) {
+	limitBuildJobs()
+	if err := buildPackage("https://github.com/negensystems/"+pkg+".git", "packaging"); err != nil {
+		installWarn("%s: %v", pkg, err)
+	}
+}
+
+// limitBuildJobs allows 2 GB per rustc, or a small laptop runs out of memory.
+func limitBuildJobs() {
+	var info syscall.Sysinfo_t
+	if os.Getenv("CARGO_BUILD_JOBS") != "" || syscall.Sysinfo(&info) != nil {
+		return
+	}
+	gb := info.Totalram * uint64(info.Unit) >> 30
+	jobs := max(1, min(int(gb/2), runtime.NumCPU()))
+	os.Setenv("CARGO_BUILD_JOBS", strconv.Itoa(jobs))
+}
+
+// namedIn keeps the packages that `paru -Si` described: one name that is gone
+// from the AUR fails a whole batch. No descriptions at all means no answer.
+func namedIn(info string, pkgs []string) []string {
+	described := map[string]bool{}
+	for _, line := range strings.Split(info, "\n") {
+		if key, value, _ := strings.Cut(line, ":"); strings.TrimSpace(key) == "Name" {
+			described[strings.TrimSpace(value)] = true
+		}
+	}
+	if len(described) == 0 {
+		return pkgs
+	}
+	var kept []string
+	for _, pkg := range pkgs {
+		if described[pkg] {
+			kept = append(kept, pkg)
+		}
+	}
+	return kept
+}
+
+// keepSudoAlive asks for the password once: AUR builds outlast sudo's timeout.
+func keepSudoAlive() (stop func(), err error) {
+	if err := runVisible("sudo", "-v"); err != nil {
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				exec.Command("sudo", "-n", "-v").Run()
+			}
+		}
+	}()
+	return func() { close(done) }, nil
+}
+
+func onLiveMedium() bool {
+	_, err := os.Stat("/run/archiso")
+	return err == nil
+}
+
+// installBlocker says why this session cannot be installed into, or "".
+func installBlocker(euid int, live bool) string {
+	if live {
+		return `This is a live system running from the install medium, so nothing installed
+here would survive a restart.
+
+  On the NEJEN medium:  nejen install disk
+  On the Arch medium:   install Arch to the disk first (archinstall), restart
+                        into it, and run install.sh there.`
+	}
+	if euid == 0 {
+		return `NEJEN is set up for one user account, and the AUR cannot be used as root.
+Create a user that may use sudo, log in as that user, and run install.sh again:
+
+  pacman -S --needed sudo
+  useradd -m -G wheel yourname
+  passwd yourname
+  echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-wheel`
+	}
+	return ""
+}
+
+func checkInstallable() {
+	if why := installBlocker(os.Geteuid(), onLiveMedium()); why != "" {
+		fmt.Fprintln(os.Stderr, "nejen install: "+why)
+		os.Exit(1)
+	}
+}
+
+func readManifest(value, sourcePath, nejenPath string) (official, aur, negen []string) {
+	path := resolveManifest(value, sourcePath, nejenPath)
+	if path == "" {
+		fmt.Fprintf(os.Stderr, "nejen install: package manifest %q not found\n", value)
+		os.Exit(2)
+	}
+	// Exit, not return: an install without packages must not look successful.
+	b, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nejen install: cannot read %s: %v\n", path, err)
+		os.Exit(1)
+	}
+	return parseManifest(string(b))
+}
+
+func startPackages(official []string) (stopSudo func()) {
+	stop, err := keepSudoAlive()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "nejen install: this needs sudo, and sudo refused. Is your user in the wheel group and allowed in /etc/sudoers?")
+		os.Exit(1)
+	}
+	if err := installOfficial(official); err != nil {
+		fmt.Fprintf(os.Stderr, "\nnejen install: pacman failed (%v), so nothing has been set up yet.\nFix the problem it reports above and run the installer again.\n", err)
+		os.Exit(1)
+	}
+	return stop
+}
+
+func exitIfMissing(missing []string) {
+	if len(missing) == 0 {
+		return
+	}
+	installWarn("INCOMPLETE, could not install: %s", strings.Join(missing, " "))
+	installWarn("The desktop is set up and usable without them. The errors are above; to try again: nejen install deps")
+	os.Exit(1)
 }
 
 func runInstallDeps(args []string) {
@@ -191,92 +447,15 @@ func runInstallDeps(args []string) {
 	if len(args) > 0 {
 		manifest = args[0]
 	}
+	checkInstallable()
 
 	home, _ := os.UserHomeDir()
 	nejenPath := filepath.Join(home, ".local", "share", "nejen")
+	official, aur, negen := readManifest(manifest, os.Getenv("NEJEN_SOURCE_PATH"), nejenPath)
 
-	pkgFile := resolveManifest(manifest, os.Getenv("NEJEN_SOURCE_PATH"), nejenPath)
-	if pkgFile == "" {
-		fmt.Fprintf(os.Stderr, "nejen install deps: package manifest %q not found\n", manifest)
-		os.Exit(2)
-	}
-
-	// Exit, not return: an unreadable manifest must not yield a "successful"
-	// install with no packages on it.
-	b, err := os.ReadFile(pkgFile)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "nejen install deps: cannot read %s: %v\n", pkgFile, err)
-		os.Exit(1)
-	}
-
-	var official []string
-	var aur []string
-	section := ""
-
-	lines := strings.Split(string(b), "\n")
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "## Official repos") {
-			section = "official"
-			continue
-		} else if strings.HasPrefix(trimmed, "## AUR") {
-			section = "aur"
-			continue
-		}
-
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-
-		if section == "official" {
-			official = append(official, trimmed)
-		} else if section == "aur" {
-			aur = append(aur, trimmed)
-		}
-	}
-
-	if len(official) > 0 {
-		installLog("Installing %d official-repo packages (%s manifest)...", len(official), strings.TrimSuffix(filepath.Base(pkgFile), ".txt"))
-		pacmanArgs := append([]string{"-S", "--needed", "--noconfirm"}, official...)
-		cmd := exec.Command("sudo", append([]string{"pacman"}, pacmanArgs...)...)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		cmd.Stdin = os.Stdin
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "pacman failed: %v\n", err)
-			os.Exit(1)
-		}
-	}
-
-	if len(aur) > 0 {
-		if os.Geteuid() == 0 {
-			installWarn("Running as root - skipping %d AUR packages (AUR helpers refuse to build as root).", len(aur))
-			installWarn("Run install.sh again as a normal user to pick those up, or pre-bake them into the ISO.")
-			return
-		}
-
-		helper := aurHelper()
-		if helper == "" {
-			helper = bootstrapAURHelper()
-		}
-		if helper == "" {
-			installWarn("No AUR helper - skipping %d AUR packages, including walker and", len(aur))
-			installWarn("elephant. The hub and the launcher will not work until they are in.")
-			installWarn("Install paru or yay by hand, then re-run: nejen install deps")
-			return
-		}
-
-		installLog("Installing %d AUR packages via %s...", len(aur), helper)
-		aurArgs := append([]string{"-S", "--needed", "--noconfirm"}, aur...)
-		cmd := exec.Command(helper, aurArgs...)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		cmd.Stdin = os.Stdin
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "%s failed: %v\n", helper, err)
-			os.Exit(1)
-		}
-	}
+	defer startPackages(official)()
+	writeRelojStyle(filepath.Join(home, ".config"))
+	exitIfMissing(append(installNegen(negen), installAUR(aur)...))
 }
 
 func hyprlandLoaderLua(nejenPath string) string {
@@ -305,6 +484,13 @@ end
 `, genMark, luaQuote(nejenPath))
 }
 
+func writeRelojStyle(configDir string) {
+	dir := filepath.Join(configDir, "reloj")
+	os.MkdirAll(dir, 0755)
+	writeGen(filepath.Join(dir, "style.css"), "/* "+genMark+" - DO NOT EDIT, regenerated on install/update.\n * Layered: Reloj's own style, the rendered theme, then your overrides.css (wins). */\n@import \"../../.local/state/nejen/theme/reloj.css\";\n@import \"overrides.css\";")
+	ensureOverride(filepath.Join(dir, "overrides.css"), "/* Your personal Reloj styles. Imported last, so they win over the NEJEN\n * theme. Never touched by NEJEN updates. */")
+}
+
 func hasCustomConfLines(path string) bool {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -321,6 +507,7 @@ func hasCustomConfLines(path string) bool {
 
 func runInstall(args []string) {
 	packages := true
+	userOnly := false
 	manifest := "core"
 	expectManifest := false
 
@@ -333,14 +520,20 @@ func runInstall(args []string) {
 		switch {
 		case arg == "--no-packages" || arg == "--skip-packages":
 			packages = false
+		case arg == "--user-only":
+			// For the ISO and the disk installer: no packages, build or sudo.
+			packages, userOnly = false, true
 		case arg == "--packages":
 			expectManifest = true
 		case strings.HasPrefix(arg, "--packages="):
 			manifest = strings.TrimPrefix(arg, "--packages=")
 		default:
-			fmt.Fprintln(os.Stderr, "usage: install.sh [--no-packages] [--packages <name|path>]")
+			fmt.Fprintln(os.Stderr, "usage: install.sh [--no-packages] [--user-only] [--packages <name|path>]")
 			os.Exit(2)
 		}
+	}
+	if !userOnly {
+		checkInstallable()
 	}
 
 	sourcePath := os.Getenv("NEJEN_SOURCE_PATH")
@@ -351,25 +544,24 @@ func runInstall(args []string) {
 	nejenPath := filepath.Join(home, ".local", "share", "nejen")
 	configDir := filepath.Join(home, ".config")
 
-	// Resolved before any work happens, and handed on as a path so
-	// runInstallDeps cannot re-derive a different one.
-	pkgFile := ""
-	if packages {
-		if pkgFile = resolveManifest(manifest, sourcePath, nejenPath); pkgFile == "" {
-			fmt.Fprintf(os.Stderr, "install.sh: package manifest %q not found\n", manifest)
-			os.Exit(2)
-		}
-	}
-
 	stateDir := os.Getenv("XDG_STATE_HOME")
 	if stateDir == "" {
 		stateDir = filepath.Join(home, ".local", "state")
 	}
 	stateDir = filepath.Join(stateDir, "nejen")
 
-	// ~/.local/share/nejen is often a symlink straight at a checkout, so
-	// compare resolved paths: rsync --delete onto itself would be walking
-	// the repo while deleting from it.
+	// Before the mirror below, which needs rsync from the manifest.
+	var aur, negen []string
+	if packages {
+		var official []string
+		official, aur, negen = readManifest(manifest, sourcePath, nejenPath)
+		defer startPackages(official)()
+	} else if !userOnly {
+		installWarn("Skipping package install (--no-packages) - assuming they're already present.")
+	}
+
+	// nejenPath is often a symlink to this checkout: rsync --delete would copy the
+	// repository onto itself.
 	sourceReal, errS := filepath.EvalSymlinks(sourcePath)
 	nejenReal, errN := filepath.EvalSymlinks(nejenPath)
 	sameTree := errS == nil && errN == nil && sourceReal == nejenReal
@@ -379,34 +571,30 @@ func runInstall(args []string) {
 	} else if sourcePath != nejenPath {
 		installLog("Mirroring repo to %s...", nejenPath)
 		os.MkdirAll(nejenPath, 0755)
-		cmd := exec.Command("rsync", "-a", "--delete", sourcePath+"/", nejenPath+"/", "--exclude", "install.sh", "--exclude", "archiso", "--exclude", "build-iso.sh", "--exclude", ".git")
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "rsync failed: %v\n", err)
+		args := []string{"-a", "--delete", sourcePath + "/", nejenPath + "/"}
+		// `nejen update` pulls into .git. A worktree's is only a pointer.
+		if info, err := os.Stat(filepath.Join(sourcePath, ".git")); err != nil || !info.IsDir() {
+			args = append(args, "--exclude", ".git")
+		}
+		if err := runVisible("rsync", args...); err != nil {
+			fmt.Fprintf(os.Stderr, "nejen install: could not copy NEJEN to %s: %v\n", nejenPath, err)
+			os.Exit(1)
 		}
 	}
 
-	if packages {
-		runInstallDeps([]string{pkgFile})
-	} else {
-		installWarn("Skipping package install (--no-packages) - assuming they're already present.")
-	}
+	if !userOnly {
+		if err := runFirstRunScript(nejenPath, "pacman-hooks.sh"); err != nil {
+			installWarn("could not install the pacman hooks: %v", err)
+		}
 
-	if info, err := os.Stat(filepath.Join(nejenPath, "install", "first-run", "pacman-hooks.sh")); err == nil && !info.IsDir() {
-		cmd := exec.Command("bash", filepath.Join(nejenPath, "install", "first-run", "pacman-hooks.sh"))
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		cmd.Run()
-	}
-
-	installLog("Compiling Go binary to bin/nejen...")
-	buildCmd := exec.Command("go", "build", "-o", filepath.Join(nejenPath, "bin", "nejen"), "./cmd/nejen/...")
-	buildCmd.Dir = nejenPath
-	buildCmd.Stdout = os.Stdout
-	buildCmd.Stderr = os.Stderr
-	if err := buildCmd.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "go build failed: %v\n", err)
+		installLog("Compiling Go binary to bin/nejen...")
+		build := exec.Command("go", "build", "-o", filepath.Join(nejenPath, "bin", "nejen"), "./cmd/nejen/...")
+		build.Dir = nejenPath
+		build.Stdout, build.Stderr = os.Stdout, os.Stderr
+		if err := build.Run(); err != nil {
+			fmt.Fprintf(os.Stderr, "nejen install: go build failed: %v\nEvery key and menu runs through that binary, so the install stops here.\n", err)
+			os.Exit(1)
+		}
 	}
 
 	installLog("Installing bin/nejen onto PATH (~/.local/bin) and bash completion...")
@@ -418,6 +606,9 @@ func runInstall(args []string) {
 	installLog("Creating NEJEN config/state dirs...")
 	os.MkdirAll(filepath.Join(configDir, "nejen"), 0755)
 	os.MkdirAll(stateDir, 0755)
+	if _, err := os.Stat(filepath.Join(stateDir, "theme.name")); os.IsNotExist(err) {
+		os.WriteFile(firstRunMarker(), nil, 0644)
+	}
 
 	if info, err := os.Lstat(filepath.Join(configDir, "nejen", "themes")); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		os.Remove(filepath.Join(configDir, "nejen", "themes"))
@@ -431,19 +622,14 @@ func runInstall(args []string) {
 			linkTo(filepath.Join(nejenPath, "logo.txt"), target)
 		}
 	}
-	// The lock screen draws the mark as art rather than as text: hyprlock has
-	// no way to stack the rows of logo.txt. mark.png is that same wordmark,
-	// rendered by config/plymouth/src/render-assets.sh.
+	// hyprlock cannot stack the rows of logo.txt, so it gets the wordmark as an image.
 	markTarget := filepath.Join(configDir, "nejen", "branding", "mark.png")
 	if info, err := os.Lstat(markTarget); err != nil || info.Mode()&os.ModeSymlink != 0 {
 		linkTo(filepath.Join(nejenPath, "mark.png"), markTarget)
 	}
 
-	// NEJEN's icons are a font, because the bar, notifications and the
-	// terminal can only draw text: config/fonts/NegenIcons.ttf (see the README
-	// beside it). A packaged install already has it under /usr/share/fonts;
-	// the link covers a git-clone install.
-	installLog("Installing the Negen Icons font...")
+	// A packaged install already has the font under /usr/share/fonts.
+	installLog("Installing the NEGEN Icons font...")
 	fontsDir := filepath.Join(home, ".local", "share", "fonts")
 	os.MkdirAll(fontsDir, 0755)
 	fontSrc := filepath.Join(nejenPath, "config", "fonts", "NegenIcons.ttf")
@@ -453,9 +639,7 @@ func runInstall(args []string) {
 	if err := exec.Command("fc-cache", "-f", fontsDir).Run(); err != nil {
 		installWarn("could not refresh the font cache: %v", err)
 	}
-	// A running program keeps the font list it started with, so the first time
-	// the font arrives the two long-lived ones that draw it would show empty
-	// boxes until the next login. Restart them, and only then.
+	// A running program keeps its old font list and would show empty boxes.
 	if linked != fontSrc {
 		exec.Command("systemctl", "--user", "try-restart", "mako.service").Run()
 		if exec.Command("pgrep", "-x", "waybar").Run() == nil {
@@ -518,9 +702,9 @@ func runInstall(args []string) {
 	writeGen(filepath.Join(configDir, "swayosd", "style.css"), "/* "+genMark+" - DO NOT EDIT, regenerated on install/update.\n * Layered: rendered theme, NEJEN defaults, then your overrides.css (wins). */\n@import \"../../.local/state/nejen/theme/swayosd.css\";\n@import \""+nejenPath+"/config/swayosd/style.css\";\n@import \"overrides.css\";")
 	ensureOverride(filepath.Join(configDir, "swayosd", "overrides.css"), "/* Your personal swayosd styles. Imported last, so they win over the NEJEN\n * defaults. Never touched by NEJEN updates. */")
 
-	// bluetuith reads a single HJSON file that carries both its theme and its
-	// keybindings, with no include mechanism, so the whole file is rendered
-	// by the theme engine and linked from state, the same way btop's theme is.
+	writeRelojStyle(configDir)
+
+	// bluetuith has no include, so the theme engine renders its whole config.
 	os.MkdirAll(filepath.Join(configDir, "bluetuith"), 0755)
 	linkTo(filepath.Join(stateDir, "theme", "bluetuith.conf"), filepath.Join(configDir, "bluetuith", "bluetuith.conf"))
 
@@ -570,12 +754,6 @@ func runInstall(args []string) {
 		}
 	}
 
-	zenDesktop := filepath.Join(nejenPath, "templates", "zen.desktop")
-	if _, err := os.Stat(zenDesktop); err == nil {
-		os.MkdirAll(filepath.Join(home, ".local", "share", "applications"), 0755)
-		linkTo(zenDesktop, filepath.Join(home, ".local", "share", "applications", "zen.desktop"))
-	}
-
 	installLog("Wiring shell + compose defaults...")
 	ensureOverride(filepath.Join(configDir, "nejen", "bash-overrides"), "# Your personal bash setup (aliases, functions, prompt tweaks...). Sourced at\n# the end of NEJEN's bash rc, so everything here wins. Never touched by NEJEN\n# updates.")
 
@@ -592,7 +770,7 @@ func runInstall(args []string) {
 
 	xcompose := filepath.Join(home, ".XCompose")
 	xcomposeContent, err := os.ReadFile(xcompose)
-	if err != nil { // not exists
+	if err != nil {
 		os.WriteFile(xcompose, []byte(fmt.Sprintf("# %s\ninclude \"%%H/.local/share/nejen/config/xcompose\"\n", genMark)), 0644)
 	} else if !strings.Contains(string(xcomposeContent), "nejen/config/xcompose") {
 		installWarn("~/.XCompose exists without the NEJEN include - left untouched.")
@@ -605,5 +783,13 @@ func runInstall(args []string) {
 	}
 	exec.Command("systemctl", "--user", "enable", "--now", "nejen-hypr-log-guard.timer").Run()
 
-	installLog("Done. Make sure ~/.local/bin is on PATH, then start a new shell or Hyprland session.")
+	if userOnly {
+		return
+	}
+	runVisible("sudo", "systemctl", "enable", "--now", "bluetooth.service")
+	if err := runFirstRunScript(nejenPath, "login-manager.sh"); err != nil {
+		installWarn("could not set up the login screen: %v", err)
+	}
+	exitIfMissing(append(installNegen(negen), installAUR(aur)...))
+	installLog("Done. Restart and log in to start NEJEN.")
 }

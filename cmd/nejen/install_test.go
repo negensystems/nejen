@@ -3,12 +3,14 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 )
 
-// The first backup holds the user's pre-NEJEN configuration. Overwriting it on
-// a later install would destroy the only copy that cannot be regenerated.
 func TestBackupNameForNeverReusesAnExistingBackup(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "hyprland.conf")
@@ -54,8 +56,6 @@ func TestBackupForeignPreservesUserContent(t *testing.T) {
 	}
 }
 
-// A file NEJEN generated is not the user's, so it is replaced in place rather
-// than accumulating a backup on every install.
 func TestBackupForeignSkipsGeneratedFiles(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "config")
@@ -74,8 +74,6 @@ func TestBackupForeignSkipsGeneratedFiles(t *testing.T) {
 	}
 }
 
-// writeGen must not replace the target when the backup could not be taken --
-// that is exactly the case where the user's file would be lost for good.
 func TestWriteGenLeavesFileWhenBackupFails(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "ro")
@@ -86,7 +84,7 @@ func TestWriteGenLeavesFileWhenBackupFails(t *testing.T) {
 	if err := os.WriteFile(target, []byte("precious"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	// A read-only parent makes the rename (and any write) fail.
+	// A read-only parent makes the rename fail.
 	if err := os.Chmod(sub, 0500); err != nil {
 		t.Fatal(err)
 	}
@@ -116,8 +114,6 @@ func writeManifest(t *testing.T, root, name string) string {
 	return path
 }
 
-// A fresh clone has its manifest in the source tree and nothing in the
-// installed tree yet, so the source copy has to win.
 func TestResolveManifestPrefersTheSourceTree(t *testing.T) {
 	source, nejen := t.TempDir(), t.TempDir()
 	want := writeManifest(t, source, "core")
@@ -158,8 +154,6 @@ func TestResolveManifestAcceptsAnExplicitPath(t *testing.T) {
 	}
 }
 
-// A bare name is looked up under packages/ and nowhere else, so a directory
-// called "core" next to wherever install.sh ran cannot shadow the manifest.
 func TestResolveManifestIgnoresWorkingDirectoryCollisions(t *testing.T) {
 	source, nejen := t.TempDir(), t.TempDir()
 	want := writeManifest(t, nejen, "core")
@@ -207,7 +201,149 @@ func TestHasCustomConfLines(t *testing.T) {
 	}
 }
 
-// paru wins when both are installed, and "" means none -- never a guess.
+func TestParseManifestSplitsTheSections(t *testing.T) {
+	official, aur, negen := parseManifest("# intro\n## Official repos (core/extra)\n# Shell\nwaybar\n\nuwsm\n## AUR (install via paru)\nwalker-bin\n## NEGEN SYSTEMS (from GitHub)\nreloj\n")
+	if want := []string{"waybar", "uwsm"}; !slices.Equal(official, want) {
+		t.Errorf("official = %q, want %q", official, want)
+	}
+	if want := []string{"walker-bin"}; !slices.Equal(aur, want) {
+		t.Errorf("aur = %q, want %q", aur, want)
+	}
+	if want := []string{"reloj"}; !slices.Equal(negen, want) {
+		t.Errorf("negen = %q, want %q", negen, want)
+	}
+}
+
+// What opens a terminal must not depend on an AUR build.
+func TestCoreManifestCoversTheDesktop(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "packages", "core.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	official, aur, negen := parseManifest(string(b))
+	for _, pkg := range []string{"alacritty", "xdg-terminal-exec", "firefox", "waybar", "uwsm", "greetd-tuigreet", "rsync", "go"} {
+		if !slices.Contains(official, pkg) {
+			t.Errorf("%s is missing from the official section", pkg)
+		}
+	}
+	for _, pkg := range []string{"walker-bin", "elephant-bin", "elephant-menus-bin", "zen-browser-bin"} {
+		if !slices.Contains(aur, pkg) {
+			t.Errorf("%s is missing from the AUR section", pkg)
+		}
+	}
+	if !slices.Contains(negen, "reloj") {
+		t.Error("reloj is missing from the NEGEN SYSTEMS section")
+	}
+
+	walker, err := os.ReadFile(filepath.Join("..", "..", "config", "walker", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Providers struct {
+			Default  []string `toml:"default"`
+			Prefixes []struct {
+				Provider string `toml:"provider"`
+			} `toml:"prefixes"`
+		} `toml:"providers"`
+	}
+	if err := toml.Unmarshal(walker, &config); err != nil {
+		t.Fatal(err)
+	}
+	providers := config.Providers.Default
+	for _, p := range config.Providers.Prefixes {
+		providers = append(providers, p.Provider)
+	}
+	if len(providers) == 0 {
+		t.Fatal("no providers found in config/walker/config.toml")
+	}
+	for _, p := range providers {
+		if !slices.Contains(aur, "elephant-"+p+"-bin") {
+			t.Errorf("walker asks for the %s provider, but elephant-%s-bin is not in the manifest", p, p)
+		}
+	}
+}
+
+func TestInstallBlocker(t *testing.T) {
+	if why := installBlocker(1000, false); why != "" {
+		t.Errorf("a normal user on an installed system was refused: %s", why)
+	}
+	if why := installBlocker(0, false); !strings.Contains(why, "useradd") {
+		t.Errorf("root should be told how to create a user, got %q", why)
+	}
+	if why := installBlocker(0, true); !strings.Contains(why, "nejen install disk") {
+		t.Errorf("a live system should point to the disk installer, got %q", why)
+	}
+}
+
+func fakeCommand(t *testing.T, dir, name, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakePackages puts a fake pacman and paru on PATH. The paru fails any batch
+// with "broken" (does not build) or "gone" (not in the AUR).
+func fakePackages(t *testing.T, installed ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	db := filepath.Join(dir, "db")
+	if err := os.WriteFile(db, []byte(strings.Join(installed, "\n")+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	fakeCommand(t, dir, "pacman", `[ "$1" = -T ] || exit 1
+shift
+for p in "$@"; do grep -qx -- "$p" `+db+` || echo "$p"; done
+`)
+	fakeCommand(t, dir, "paru", `if [ "$1" = -Si ]; then
+  shift 2
+  for p in "$@"; do [ "$p" = gone ] || echo "Name            : $p"; done
+  exit 0
+fi
+shift 3
+echo "$*" >>`+filepath.Join(dir, "calls")+`
+case " $* " in *" broken "* | *" gone "*) exit 1 ;; esac
+for p in "$@"; do echo "$p" >>`+db+`; done
+`)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	return db
+}
+
+func TestNotInstalledCountsTheSourcePackageAsTheBinaryOne(t *testing.T) {
+	fakePackages(t, "walker", "elephant-bin", "picker")
+	got := notInstalled([]string{"walker-bin", "elephant-bin", "picker-git", "zen-browser-bin"})
+	if want := []string{"zen-browser-bin"}; !slices.Equal(got, want) {
+		t.Errorf("notInstalled = %q, want %q", got, want)
+	}
+}
+
+func TestInstallAURSurvivesOneBrokenPackage(t *testing.T) {
+	db := fakePackages(t, "paru-bin")
+	missing := installAUR([]string{"paru-bin", "walker-bin", "broken", "zen-browser-bin"})
+	if want := []string{"broken"}; !slices.Equal(missing, want) {
+		t.Errorf("missing = %q, want %q", missing, want)
+	}
+	b, _ := os.ReadFile(db)
+	for _, pkg := range []string{"walker-bin", "zen-browser-bin"} {
+		if !strings.Contains(string(b), pkg) {
+			t.Errorf("%s was not installed because another package failed", pkg)
+		}
+	}
+}
+
+func TestInstallAURLeavesOutWhatTheAURNoLongerHas(t *testing.T) {
+	db := fakePackages(t, "paru-bin")
+	missing := installAUR([]string{"walker-bin", "gone", "zen-browser-bin"})
+	if want := []string{"gone"}; !slices.Equal(missing, want) {
+		t.Errorf("missing = %q, want %q", missing, want)
+	}
+	calls, _ := os.ReadFile(filepath.Join(filepath.Dir(db), "calls"))
+	if got, want := string(calls), "walker-bin zen-browser-bin\n"; got != want {
+		t.Errorf("paru installed %q, want one batch: %q", got, want)
+	}
+}
+
 func TestAURHelperPrefersParuAndReportsNone(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
@@ -230,5 +366,16 @@ func TestAURHelperPrefersParuAndReportsNone(t *testing.T) {
 	}
 	if got := aurHelper(); got != "yay" {
 		t.Errorf("aurHelper = %q with only yay installed, want %q", got, "yay")
+	}
+}
+
+func TestNamedIn(t *testing.T) {
+	info := "Repository      : aur\nName            : walker-bin\nURL             : https://example.org\n\nName            : bluetuith\n"
+	got := namedIn(info, []string{"walker-bin", "gone-from-the-aur", "bluetuith"})
+	if want := []string{"walker-bin", "bluetuith"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("namedIn = %v, want %v", got, want)
+	}
+	if got := namedIn("", []string{"walker-bin"}); !reflect.DeepEqual(got, []string{"walker-bin"}) {
+		t.Errorf("without an answer every package should be tried, got %v", got)
 	}
 }

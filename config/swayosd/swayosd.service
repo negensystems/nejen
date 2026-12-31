@@ -1,0 +1,22 @@
+# The volume and brightness keys. swayosd-server loses the sound server for good
+# when that restarts, so it restarts along with it.
+
+[Unit]
+Description=NEJEN volume and brightness display
+PartOf=graphical-session.target pipewire-pulse.service
+After=graphical-session.target pipewire-pulse.service
+# PipeWire also runs before and after the desktop.
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+# A second copy takes the keys over and then quits, so replace the first.
+Type=dbus
+BusName=org.erikreider.swayosd-server
+ExecStartPre=-/usr/bin/pkill -x swayosd-server
+# The NEGEN icons beside this file go before the ones of the system.
+ExecStart=/bin/sh -c 'XDG_DATA_DIRS="%Y:$${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" exec /usr/bin/swayosd-server'
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=graphical-session.target pipewire-pulse.service

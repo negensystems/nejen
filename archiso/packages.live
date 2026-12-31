@@ -1,0 +1,15 @@
+# What the ISO carries on top of packages/core.txt.
+
+## Live medium only (removed again by `nejen install disk`)
+arch-install-scripts
+mkinitcpio-archiso
+syslinux
+
+## Kept on the installed system
+cryptsetup
+dosfstools
+limine
+zram-generator
+
+## AUR, kept as well
+yaru-icon-theme

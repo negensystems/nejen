@@ -59,7 +59,7 @@ func runSwayosdKbdBrightness(args []string) {
 
 	swayCmd := exec.Command("swayosd-client",
 		"--monitor", focusedName,
-		"--custom-icon", "keyboard-brightness",
+		"--custom-icon", "keyboard-brightness-high-symbolic",
 		"--custom-progress", fractionStr,
 		"--custom-progress-text", fmt.Sprintf("%.0f%%", percent),
 	)

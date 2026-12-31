@@ -25,7 +25,8 @@ Glyphs in use:
 | U+100044 | bolt | battery while charging (bar, screensaver, `nejen battery status`); "Plug in soon" notice |
 | U+10005B, U+10005C, U+10005D, U+10005E | battery: empty, one, two, three bars | battery level (bar, screensaver, `nejen battery status`) |
 | U+10005F, U+100060 | play, pause | media state |
-| U+100063 | sand timer | timer; voice typing, transcribing |
+| U+100063 | sand timer | timer (Reloj bar module); voice typing, transcribing |
+| U+100024 | stopwatch | stopwatch (Reloj bar module) |
 | U+100064, U+100065, U+100066 | bluetooth: on, connected, off | bluetooth |
 | U+100067, U+100068, U+100069 | speaker: no wave, one wave, two waves | volume level |
 | U+10006A | speaker with a cross | muted |
@@ -44,7 +45,7 @@ Glyphs in use:
 | U+100055 | monitor | display scale notice |
 | U+10002D | four tiles | workspace layout notice |
 | U+10001B | box | square aspect notices |
-| U+100078 | rocket | first-login welcome |
+| U+10004E | shield with a warning | "No Firewall" notice |
 | U+100023 | clock | "Clock Not Syncing" notice |
 
 Where they are set:
@@ -55,9 +56,14 @@ Where they are set:
   line and `nejen battery status`.
 - `install/first-run/*.sh`: the first-login notices.
 
+The volume and brightness display draws SVG files, not text. Its icons come
+from the same set, filled and in one colour, and are in `config/swayosd/icons/`
+under the names SwayOSD looks for. The brightness one is linked into Adwaita
+and Yaru too, because those themes have their own.
+
 Brand logos on the bar (Arch, Spotify, Firefox, Chromium) are still Nerd Font
 glyphs: a brand is drawn its owner's way.
 
-The font holds the whole Negen icon set (121 glyphs). It is built outside
-this repo, from the Negen icon set's `glyphs.json`, and copied here; a
+The font holds the whole NEGEN icon set (121 glyphs). It is built outside
+this repo, from the NEGEN icon set's `glyphs.json`, and copied here; a
 codepoint is never reassigned between builds.

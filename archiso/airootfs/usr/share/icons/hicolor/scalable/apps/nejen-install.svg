@@ -1,0 +1,7 @@
+<!-- © 2026 NEGEN SYSTEMS. All rights reserved. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#c7d0ff" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2">
+  <g transform="translate(12 12) skewX(-10) translate(-12 -12)">
+    <path d="M4 15V18L6 20H18L20 18V15"/>
+    <path d="M12 4V15M7.5 10.5L12 15L16.5 10.5" stroke="#7f87df"/>
+  </g>
+</svg>
